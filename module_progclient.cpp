@@ -59,10 +59,9 @@ void Class_ModuleProgClient::begin(ModContext& ctx) {
 }
 
 void Class_ModuleProgClient::web_Init() {
-    ESPHTTPServer.on("/project", HTTP_GET, [this](AsyncWebServerRequest* request) {
-        if (!ESPHTTPServer.checkAuth(request)) { return request->requestAuthentication(); }
-        ESPHTTPServer.handleFileRead(PROGCLIENT_HTML, request);
-    });
+    // Не регистрируем "/project": AsyncWebServer матчит URI по префиксу,
+    // и такой маршрут перехватил бы "/project/info", "/project/save" и т.д.
+    // Расширенная страница доступна статически по /project.html.
 
     ESPHTTPServer.on("/progclient/info", HTTP_GET, [this](AsyncWebServerRequest* request) {
         if (!ESPHTTPServer.checkAuth(request)) { return request->requestAuthentication(); }

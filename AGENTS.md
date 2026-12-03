@@ -45,7 +45,7 @@
 
 | Метод | URL | Назначение |
 |---|---|---|
-| GET | `/project` | расширенная страница проекта (также статически `/project.html`) |
+| GET | `/project.html` | расширенная страница проекта (статически) |
 | GET | `/progclient/info` | CVT: настройки и статус |
 | POST | `/progclient/save` | применить и сохранить конфиг |
 | GET | `/progclient/status` | JSON: state, ошибка, версии, `downloadPercent` |
