@@ -42,6 +42,23 @@
 Скачанные клиентом файлы ведутся в `managedFiles`; после успешной прошивки остаются
 `keepVersions` самых свежих (1..10).
 
+`checkIntervalSec` внутри остаётся в секундах, но на странице `/project.html` период
+задаётся двумя select'ами: часы `0..12` и минуты `0..59` (`0h 0m = off`,
+максимум `12h 59m`). При сохранении в `checkIntervalSec` пишется `h*3600 + m*60`.
+
+## Отчёты на сервер хостинга
+
+Клиент отправляет события в `POST /api/target-firmwares/report`:
+
+- `downloaded` — после успешной загрузки файла и проверки MD5;
+- `flashed` — после успешной прошивки (`prog_status=ok`) или ошибки
+  (`ok=false`, текст из `prog_error`/`getFlashError()`).
+
+Payload: `event`, `mac`, `deviceName`, `deviceSerial`, `chip`, `project`, `version`,
+`filename`, `ok`, `error`. Ошибки отправки не меняют состояние клиента и только
+логируются через `DEBUGPROGCLIENT`; повтор одинакового состояния ошибки
+(файл + статус + `prog_date`/`prog_time` + текст) не отправляется.
+
 ## Веб-интерфейс
 
 | Метод | URL | Назначение |

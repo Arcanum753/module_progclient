@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core_json/core_json.h"
+#include "core_sys/core_sys.h"
 #include "module_progclient/module_progclient.h"
 #include "common/common.h"
 
@@ -100,6 +101,7 @@ void Class_ModuleProgClient::updatePairState() {
         _config.pendingFlashFile = "";
         _config.retryCount = 0;
         _managedFiles.clear();
+        _lastFlashReportKey = "";
     }
     saveConfig();
     publishState();
@@ -294,6 +296,7 @@ bool Class_ModuleProgClient::performCheck() {
         }
     }
     saveConfig();
+    reportEvent("downloaded", filename, version, true);
 
     if (_config.autoFlash) {
         _nextFlashAttemptMs = millis();
@@ -425,7 +428,13 @@ bool Class_ModuleProgClient::downloadTarget(const String& filename, uint32_t siz
 // ============================================================
 // Прошивка и фиксация версии
 // ============================================================
-bool Class_ModuleProgClient::readProgStatusOk(const String& filename) {
+bool Class_ModuleProgClient::readProgStatusInfo(const String& filename, String& status,
+                                                String& error, String& progDate,
+                                                String& progTime) const {
+    status = "";
+    error = "";
+    progDate = "";
+    progTime = "";
     if (!_fs) { return false; }
     JsonDocument doc;
     if (!core_json.jsonFileLoadDoc(PROG_FILELIST_JSON, doc)) { return false; }
@@ -435,8 +444,11 @@ bool Class_ModuleProgClient::readProgStatusOk(const String& filename) {
     for (JsonObject entry : arr) {
         String name = entry["filename"].as<String>();
         if (name == normalized) {
-            String status = entry["prog_status"].as<String>();
-            return status == "ok";
+            status = entry["prog_status"].as<String>();
+            error = entry["prog_error"].as<String>();
+            progDate = entry["prog_date"].as<String>();
+            progTime = entry["prog_time"].as<String>();
+            return status.length() > 0;
         }
     }
     return false;
@@ -469,13 +481,52 @@ void Class_ModuleProgClient::markInstalled(const String& filename) {
     _config.pendingFlashFile = "";
     _config.retryCount = 0;
     _flashStarted = false;
+    _lastFlashReportKey = "";
     _downloadPercent = 0;
     saveConfig();
     cleanupManagedFiles(_config.keepVersions);
     saveConfig();
+    reportEvent("flashed", filename, _config.lastInstalledVersion, true);
     setState(PROGCLIENT_IDLE);
     DEBUGPROGCLIENT("installed: %s version=%s\r\n",
                     filename.c_str(), _config.lastInstalledVersion.c_str());
+}
+
+void Class_ModuleProgClient::reportEvent(const String& event, const String& filename,
+                                         const String& version, bool ok,
+                                         const String& error) {
+    if (_config.serverAddress.length() == 0) { return; }
+    if (WiFi.status() != WL_CONNECTED) { return; }
+    if (_config.stateChip.length() == 0 || _config.stateProject.length() == 0) { return; }
+
+    JsonDocument doc;
+    doc["event"] = event;
+    doc["mac"] = WiFi.macAddress();
+    doc["deviceName"] = core_sys.getDeviceName();
+    doc["deviceSerial"] = core_sys.getDeviceSerial();
+    doc["chip"] = _config.stateChip;
+    doc["project"] = _config.stateProject;
+    doc["version"] = version;
+    doc["filename"] = filename;
+    doc["ok"] = ok;
+    doc["error"] = error;
+
+    String payload;
+    serializeJson(doc, payload);
+    String url = "http://" + _config.serverAddress + ":" + String(_config.serverPort) +
+                 PROGCLIENT_REPORT_PATH;
+
+    WiFiClient client;
+    HTTPClient http;
+    http.setTimeout(5000);
+    if (!http.begin(client, url)) {
+        DEBUGPROGCLIENT("report begin failed: %s\r\n", url.c_str());
+        return;
+    }
+    http.addHeader("Content-Type", "application/json");
+    int code = http.POST((uint8_t*)payload.c_str(), payload.length());
+    http.end();
+    DEBUGPROGCLIENT("report %s %s -> HTTP %d\r\n", event.c_str(), filename.c_str(), code);
 }
 
 void Class_ModuleProgClient::servicePendingFlash() {
@@ -484,8 +535,14 @@ void Class_ModuleProgClient::servicePendingFlash() {
     if ((int32_t)(now - _nextStatusPollMs) < 0) { return; }
     _nextStatusPollMs = now + 1000UL;
 
+    String status = "";
+    String error = "";
+    String progDate = "";
+    String progTime = "";
+    bool hasStatus = readProgStatusInfo(_config.pendingFlashFile, status, error, progDate, progTime);
+
     // Успех определяется по prog_status=ok — и для авто-, и для ручной прошивки.
-    if (readProgStatusOk(_config.pendingFlashFile)) {
+    if (hasStatus && status == "ok") {
         markInstalled(_config.pendingFlashFile);
         return;
     }
@@ -493,6 +550,17 @@ void Class_ModuleProgClient::servicePendingFlash() {
     if (_prog->isProgRunning() || _prog->isFlashBusy()) {
         if (_state != PROGCLIENT_FLASHING) { setState(PROGCLIENT_FLASHING); }
         return;
+    }
+
+    // Ошибку прошивки (авто или ручной) отправляем один раз на состояние.
+    if (hasStatus && status == "error") {
+        String key = _config.pendingFlashFile + "|" + status + "|" + progDate + "|" +
+                     progTime + "|" + error;
+        if (key != _lastFlashReportKey) {
+            _lastFlashReportKey = key;
+            reportEvent("flashed", _config.pendingFlashFile,
+                        versionFromFilename(_config.pendingFlashFile), false, error);
+        }
     }
 
     if (_flashStarted) {
@@ -535,7 +603,14 @@ void Class_ModuleProgClient::servicePendingFlash() {
     _nextFlashAttemptMs = now + retryMs;
     saveConfig();
     String flashError = _prog->getFlashError();
-    setState(PROGCLIENT_ERROR, flashError.length() > 0 ? flashError : String("flash start failed"));
+    String message = flashError.length() > 0 ? flashError : String("flash start failed");
+    String key = _config.pendingFlashFile + "|start|" + message;
+    if (key != _lastFlashReportKey) {
+        _lastFlashReportKey = key;
+        reportEvent("flashed", _config.pendingFlashFile,
+                    versionFromFilename(_config.pendingFlashFile), false, message);
+    }
+    setState(PROGCLIENT_ERROR, message);
 }
 
 void Class_ModuleProgClient::cleanupManagedFiles(uint8_t keep) {

@@ -12,6 +12,7 @@
 #define CONFIG_FILE_PROGCLIENT        "/config_progclient.json"
 #define PROGCLIENT_HTML               "/project.html"
 #define PROGCLIENT_MANIFEST_PATH      "/prog-manifest.json"
+#define PROGCLIENT_REPORT_PATH        "/api/target-firmwares/report"
 #define PROGCLIENT_DOWNLOAD_TMP       "/dl.tmp"
 
 #define PROGCLIENT_DEFAULT_PORT       8080

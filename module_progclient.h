@@ -49,9 +49,12 @@ private:
     bool performCheck();
     bool downloadTarget(const String& filename, uint32_t size, const String& md5);
     void servicePendingFlash();
-    bool readProgStatusOk(const String& filename);
+    bool readProgStatusInfo(const String& filename, String& status, String& error,
+                            String& progDate, String& progTime) const;
     void markInstalled(const String& filename);
     void cleanupManagedFiles(uint8_t keep);
+    void reportEvent(const String& event, const String& filename,
+                     const String& version, bool ok, const String& error = "");
 
     String versionFromFilename(const String& filename) const;
     bool filenameBelongsToPair(const String& filename) const;
@@ -88,6 +91,7 @@ private:
 
     ProgClientState _state = PROGCLIENT_IDLE;
     String _lastError;
+    String _lastFlashReportKey;
     bool _checkRequested = false;
     bool _flashStarted = false;
     uint8_t _downloadPercent = 0;

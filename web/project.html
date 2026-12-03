@@ -34,7 +34,12 @@
             <tr><td class="label">Enabled:</td> <td><input type="checkbox" id="enabled"></td></tr>
             <tr><td class="label">Server address:</td> <td><input type="text" id="serverAddress" style="width:260px;"></td></tr>
             <tr><td class="label">Server port:</td> <td><input type="number" id="serverPort" min="1" max="65535" style="width:100px;"></td></tr>
-            <tr><td class="label">Check interval, s (0 = off):</td> <td><input type="number" id="checkIntervalSec" min="0" style="width:100px;"></td></tr>
+            <tr><td class="label">Check interval (hours/minutes):</td> <td>
+                <select id="checkHours" style="width:70px;"></select> h
+                <select id="checkMinutes" style="width:70px;"></select> min
+                <input type="hidden" id="checkIntervalSec" value="0">
+                <div style="font-size:11px; color:#888;">0h 0m = off (часы 0-12, минуты 0-59)</div>
+            </td></tr>
             <tr><td class="label">Check on WiFi connect:</td> <td><input type="checkbox" id="checkOnBoot"></td></tr>
             <tr><td class="label">Auto flash after download:</td> <td><input type="checkbox" id="autoFlash"></td></tr>
             <tr><td class="label">Retry auto flash:</td> <td><input type="checkbox" id="autoFlashRetry"></td></tr>
@@ -141,12 +146,55 @@
             return document.getElementById(id).checked ? 'true' : 'false';
         }
 
+        function fillCheckIntervalOptions() {
+            const hours = document.getElementById('checkHours');
+            const minutes = document.getElementById('checkMinutes');
+            if (!hours || !minutes) return;
+            hours.innerHTML = '';
+            minutes.innerHTML = '';
+            for (let i = 0; i <= 12; i++) {
+                const opt = document.createElement('option');
+                opt.value = String(i);
+                opt.textContent = String(i);
+                hours.appendChild(opt);
+            }
+            for (let i = 0; i <= 59; i++) {
+                const opt = document.createElement('option');
+                opt.value = String(i);
+                opt.textContent = String(i);
+                minutes.appendChild(opt);
+            }
+        }
+
+        function syncCheckIntervalFromHidden() {
+            const hidden = document.getElementById('checkIntervalSec');
+            const hours = document.getElementById('checkHours');
+            const minutes = document.getElementById('checkMinutes');
+            if (!hidden || !hours || !minutes) return;
+            let total = Number(hidden.value || 0);
+            if (!isFinite(total) || total < 0) total = 0;
+            if (total > 46740) total = 46740;
+            let h = Math.floor(total / 3600);
+            let m = Math.floor((total % 3600) / 60);
+            if (total > 0 && h === 0 && m === 0) m = 1;
+            hours.value = String(h);
+            minutes.value = String(m);
+        }
+
+        function selectedCheckIntervalSec() {
+            const hours = Number(document.getElementById('checkHours').value || 0);
+            const minutes = Number(document.getElementById('checkMinutes').value || 0);
+            return hours * 3600 + minutes * 60;
+        }
+
         function saveClient() {
             const body = new URLSearchParams();
             body.set('enabled', boolValue('enabled'));
             body.set('serverAddress', document.getElementById('serverAddress').value);
             body.set('serverPort', document.getElementById('serverPort').value || '8080');
-            body.set('checkIntervalSec', document.getElementById('checkIntervalSec').value || '0');
+            const checkIntervalSec = selectedCheckIntervalSec();
+            document.getElementById('checkIntervalSec').value = String(checkIntervalSec);
+            body.set('checkIntervalSec', String(checkIntervalSec));
             body.set('checkOnBoot', boolValue('checkOnBoot'));
             body.set('autoFlash', boolValue('autoFlash'));
             body.set('autoFlashRetry', boolValue('autoFlashRetry'));
@@ -186,11 +234,13 @@
         }
 
         window.onload = function() {
+            fillCheckIntervalOptions();
             setTimeout(() => {
                 ApplyCVT("/system/version")
                     .then(() => loadChips(''))
                     .then(() => ApplyCVT("/project/info"))
                     .then(() => ApplyCVT("/progclient/info"))
+                    .then(() => syncCheckIntervalFromHidden())
                     .then(() => ApplyCVT("/progclient/ver"))
                     .then(() => showChipInfo())
                     .then(() => updateClientStatus());
