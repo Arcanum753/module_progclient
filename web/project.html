@@ -1,67 +1,115 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Programmer project configuration</title>
+    <title>Programmer client</title>
     <meta http-equiv="Content-type" content="text/html; charset=utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="style.css">
+    <style>
+        .pc-table { margin: 0; }
+        .pc-table td.label { text-align: right; font-weight: bold; padding-right: 10px; white-space: nowrap; }
+        .pc-table td.actions { text-align: center; padding: 8px; }
+        .pc-table td.value { text-align: left; }
+        .pc-input { width: 260px; max-width: 100%; }
+        .pc-input-small { width: 100px; }
+        .pc-hint { font-size: 11px; color: #777; margin-top: 3px; }
+        .pc-status-table td.label { width: 30%; }
+    </style>
 </head>
 
 <body>
     <markup>./page_head.html</markup>
-    <h2 class="title" style="background: #7D8EE2">Programmer project configuration</h2>
+    <h2 class="title" style="background: #7D8EE2; padding: 8px;">Programmer client</h2>
 
-    <div class="content" style="text-align: center;">
-        <table class="global_table_style" style="width: auto; margin: 0 auto;">
-            <tr><th colspan="2">Project Configuration</th></tr>
-            <tr><td class="label">Project name:</td>    <td><input type="text" id="progproj" value=""></td></tr>
-            <tr><td class="label">Chip:</td>            <td><select id="progchip" style="width:200px;"></select></td></tr>
-            <tr><td colspan="2" style="text-align: center; padding: 8px;"> <input type="button" value="Save" onclick="saveProject()" class="button-prog"></td></tr>
-        </table>
-    </div>
-
-    <div id="chipinfo" style="display:none; margin-top: 10px; text-align: center;">
-        <table class="global_table_style" style="width: auto; margin: 0 auto;">
-            <tr><th colspan="2">Chip Information</th></tr>
-            <tbody id="chipinfo_body"></tbody>
-        </table>
-    </div>
-
-    <h2 class="title" style="background: #7D8EE2; margin-top: 20px;">Firmware Hosting / Auto-Sync</h2>
-    <div class="content" style="text-align: center;">
-        <table class="global_table_style" style="width: auto; margin: 0 auto;">
-            <tr><th colspan="2">Firmware Hosting Client</th></tr>
-            <tr><td class="label">Enabled:</td> <td><input type="checkbox" id="enabled"></td></tr>
-            <tr><td class="label">Server address:</td> <td><input type="text" id="serverAddress" style="width:260px;"></td></tr>
-            <tr><td class="label">Server port:</td> <td><input type="number" id="serverPort" min="1" max="65535" style="width:100px;"></td></tr>
-            <tr><td class="label">Check interval (hours/minutes):</td> <td>
-                <select id="checkHours" style="width:70px;"></select> h
-                <select id="checkMinutes" style="width:70px;"></select> min
-                <input type="hidden" id="checkIntervalSec" value="0">
-                <div style="font-size:11px; color:#888;">0h 0m = off (часы 0-12, минуты 0-59)</div>
+    <div class="content">
+        <table class="global_table_style pc-table">
+            <tr><th colspan="2">Programmer client configuration</th></tr>
+            <tr><td class="label">Chip:</td>
+                <td><select id="progchip" class="pc-input"></select></td></tr>
+            <tr><td class="label">Project name:</td>
+                <td>
+                    <input type="text" id="progproj" value="" maxlength="10"
+                           pattern="[A-Za-z0-9]{1,10}"
+                           title="1-10 characters: A-Z, a-z, 0-9"
+                           oninput="onProjectNameInput()" class="pc-input">
+                    <div class="pc-hint">1-10 chars: A-Z, a-z, 0-9; special symbols are removed.</div>
+                </td></tr>
+            <tr><td colspan="2" class="actions">
+                <input type="button" value="Save" onclick="saveProject()" class="button-prog">
             </td></tr>
-            <tr><td class="label">Check on WiFi connect:</td> <td><input type="checkbox" id="checkOnBoot"></td></tr>
-            <tr><td class="label">Auto flash after download:</td> <td><input type="checkbox" id="autoFlash"></td></tr>
-            <tr><td class="label">Retry auto flash:</td> <td><input type="checkbox" id="autoFlashRetry"></td></tr>
-            <tr><td class="label">Max retries (0 = unlimited):</td> <td><input type="number" id="autoFlashRetryMax" min="0" max="254" style="width:100px;"></td></tr>
-            <tr><td class="label">Keep downloaded versions:</td> <td><input type="number" id="keepVersions" min="1" max="10" style="width:100px;"></td></tr>
-            <tr><td colspan="2" style="text-align:center; padding:8px;">
+        </table>
+    </div>
+
+    <div id="chipinfo" style="display:none; margin-top: 10px;">
+        <div class="content" style="margin-top: 0;">
+            <table class="global_table_style pc-table">
+                <tr><th colspan="2">Chip Information</th></tr>
+                <tbody id="chipinfo_body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <h2 class="title" style="background: #7D8EE2; padding: 8px;">Firmware Hosting / Auto-Sync</h2>
+    <div class="content">
+        <table class="global_table_style pc-table">
+            <colgroup>
+                <col style="width: 34%">
+                <col style="width: 8%">
+                <col style="width: 32%">
+                <col style="width: 26%">
+            </colgroup>
+            <tr><th colspan="4">Firmware Hosting Client</th></tr>
+            <tr><td class="label">Enabled:</td>
+                <td colspan="3"><input type="checkbox" id="enabled"></td></tr>
+            <tr><td class="label">Server address:</td>
+                <td colspan="3"><input type="text" id="serverAddress" class="pc-input"></td></tr>
+            <tr><td class="label">Server port:</td>
+                <td colspan="3"><input type="number" id="serverPort" min="1" max="65535" class="pc-input-small"></td></tr>
+            <tr><td class="label">Check interval:</td>
+                <td colspan="3">
+                    <select id="checkHours" style="width:70px;"></select> h
+                    <select id="checkMinutes" style="width:70px;"></select> min
+                    <input type="hidden" id="checkIntervalSec" value="0">
+                    <div class="pc-hint">0h 0m = off (hours 0-12, minutes 0-59)</div>
+                </td></tr>
+            <tr><td class="label">Check on WiFi connect:</td>
+                <td colspan="3"><input type="checkbox" id="checkOnBoot"></td></tr>
+            <tr><td class="label">Auto flash after download:</td>
+                <td colspan="3"><input type="checkbox" id="autoFlash"></td></tr>
+            <tr><td class="label">Retry auto flash:</td>
+                <td style="text-align: center;"><input type="checkbox" id="autoFlashRetry"></td>
+                <td class="label">Max retries (0 = unlimited):</td>
+                <td><input type="number" id="autoFlashRetryMax" min="0" max="254" class="pc-input-small"></td></tr>
+            <tr><td class="label">Keep downloaded versions:</td>
+                <td colspan="3"><input type="number" id="keepVersions" min="1" max="10" class="pc-input-small"></td></tr>
+            <tr><td colspan="4" class="actions">
                 <input type="button" value="Save client settings" onclick="saveClient()" class="button-prog">
                 <input type="button" value="Check now" onclick="checkNow()" class="button-prog">
             </td></tr>
         </table>
     </div>
 
-    <div class="content" style="text-align: center; margin-top: 10px;">
-        <div class="label">State: <span id="clientState">-</span></div>
-        <div class="label">Installed version: <span id="lastInstalledVersion">-</span></div>
-        <div class="label">Pending file: <span id="pendingFlashFile">-</span></div>
-        <div class="label">Download: <span id="downloadPercent">0</span>%</div>
-        <div class="progress-container" style="max-width:420px; margin:6px auto; background:#ddd; height:14px; border-radius:7px; overflow:hidden;">
-            <div id="downloadBar" style="background:#5566cc; height:14px; width:0%;"></div>
-        </div>
-        <div id="clientError" class="label" style="color:#b00020; min-height:18px;"></div>
-        <div id="clientMessage" class="label" style="min-height:18px;"></div>
+    <div class="content">
+        <table class="global_table_style pc-table pc-status-table">
+            <tr><th colspan="2">Client status</th></tr>
+            <tr><td class="label">State:</td>
+                <td class="value"><span id="clientState">-</span></td></tr>
+            <tr><td class="label">Installed version:</td>
+                <td class="value"><span id="lastInstalledVersion">-</span></td></tr>
+            <tr><td class="label">Pending file:</td>
+                <td class="value"><span id="pendingFlashFile">-</span></td></tr>
+            <tr><td class="label">Download:</td>
+                <td class="value">
+                    <span id="downloadPercent">0</span>%
+                    <div class="prog-bar-bg">
+                        <div id="downloadBar" class="prog-bar-fill"></div>
+                    </div>
+                </td></tr>
+            <tr><td class="label">Error:</td>
+                <td class="value" id="clientError" style="color: #b00020; min-height: 18px;"></td></tr>
+            <tr><td class="label">Message:</td>
+                <td class="value" id="clientMessage" style="min-height: 18px;"></td></tr>
+        </table>
     </div>
 
     <div class="footer">
@@ -106,6 +154,17 @@
             return div.innerHTML;
         }
 
+        function sanitizeProjectName(value) {
+            return String(value || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
+        }
+
+        function onProjectNameInput() {
+            const el = document.getElementById('progproj');
+            if (!el) return;
+            const clean = sanitizeProjectName(el.value);
+            if (el.value !== clean) el.value = clean;
+        }
+
         function showChipInfo() {
             const sel = document.getElementById('progchip');
             if (!sel || !sel.value) {
@@ -120,7 +179,7 @@
                     for (const [key, value] of Object.entries(data)) {
                         const tr = document.createElement('tr');
                         tr.innerHTML = '<td class="label">' + (CHIP_FIELD_LABELS[key] || key) +
-                                       ':</td><td>' + escapeHtml(String(value)) + '</td>';
+                                       ':</td><td class="value">' + escapeHtml(String(value)) + '</td>';
                         tbody.appendChild(tr);
                     }
                     document.getElementById('chipinfo').style.display = 'block';
@@ -129,9 +188,16 @@
         }
 
         function saveProject() {
-            const progproj = document.getElementById('progproj').value;
-            const progchip = document.getElementById('progchip').value;
+            const input = document.getElementById('progproj');
+            const raw = input.value;
+            const progproj = sanitizeProjectName(raw);
+            if (progproj !== raw) {
+                input.value = progproj;
+                alert('Project name: use 1-10 characters A-Z, a-z, 0-9 only.');
+                return;
+            }
             if (!progproj) { alert('Project name cannot be empty'); return; }
+            const progchip = document.getElementById('progchip').value;
             fetch('/project/save?progproj=' + encodeURIComponent(progproj) +
                   '&progchip=' + encodeURIComponent(progchip))
                 .then(r => r.text().then(t => ({ok: r.ok, text: t})))
@@ -239,6 +305,7 @@
                 ApplyCVT("/system/version")
                     .then(() => loadChips(''))
                     .then(() => ApplyCVT("/project/info"))
+                    .then(() => onProjectNameInput())
                     .then(() => ApplyCVT("/progclient/info"))
                     .then(() => syncCheckIntervalFromHidden())
                     .then(() => ApplyCVT("/progclient/ver"))

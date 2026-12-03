@@ -63,17 +63,19 @@ Payload: `event`, `mac`, `deviceName`, `deviceSerial`, `chip`, `project`, `versi
 
 | Метод | URL | Назначение |
 |---|---|---|
-| GET | `/project.html` | расширенная страница проекта (статически) |
+| GET | `/project.html` | Programmer client (расширенная страница проекта, статически) |
 | GET | `/progclient/info` | CVT: настройки и статус |
 | POST | `/progclient/save` | применить и сохранить конфиг |
 | GET | `/progclient/status` | JSON: state, ошибка, версии, `downloadPercent` |
 | POST/GET | `/progclient/check` | запросить проверку |
 | GET | `/progclient/ver` | версия модуля |
 
-Страница `web/project.html` содержит выбор проекта/чипа (`/project/info`,
-`/project/save`, `/project/chips`, `/project/chipinfo`) и секцию Firmware Hosting /
-Auto-Sync с прогресс-баром скачивания. `web/_menu.html` добавляет пункт
-`Project config`; без модуля страницы и пункта нет.
+Страница `web/project.html` («Programmer client») содержит выбор чипа и проекта
+(`/project/info`, `/project/save`, `/project/chips`, `/project/chipinfo`) и секцию
+Firmware Hosting / Auto-Sync с прогресс-баром скачивания. Поля проекта: чип первой
+строкой, имя проекта — второй; имя ограничено 10 символами `A-Za-z0-9` (спецсимволы
+удаляются). `web/_menu.html` добавляет пункт `Programmer client configuration`;
+без модуля страницы и пункта нет.
 
 ## Ресурсы шины (namespace `progclient`)
 
