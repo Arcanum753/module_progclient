@@ -11,7 +11,8 @@
 - **Класс/объект:** `Class_ModuleProgClient`, `progClient`
 - **Registry:** `object=progClient`, `define=MODULE_PROGCLIENT`, `namespace=progclient`,
   `web=1`, `loop=1`, `res=1`
-- **Env:** `esp32-isp-progclient`, `esp32-swd-progclient`, `esp32-rpico-progclient`
+- **Env:** `esp32-isp-progclient`, `esp32-swd-progclient`, `esp32-rpico-progclient`,
+  `esp32-uart2tcp-isp-progclient` (ISP + UART-мост)
 - **Зависит от:** `module_program` (ровно один `PROGTYPE_*`), `core_web`, `core_sys`,
   `core_json`, `core_state`, `core_wifi`
 
@@ -67,7 +68,11 @@ Auto-Sync с прогресс-баром скачивания. `web/_menu.html` 
 
 ## Сборка
 
-`module_progclient.ini` определяет три env; каждый включает `module_program/module_prog`
-и ровно один субмодуль. `module_progclient.ini` добавлен в
-`platformio.ini:extra_configs`. Сборки выполнять последовательно (общие
-`modules_registry.cpp`/`version.h`).
+`module_progclient.ini` определяет четыре env; каждый включает `module_program/module_prog`
+и ровно один субмодуль; `esp32-uart2tcp-isp-progclient` дополнительно включает
+`module_uart2tcp`. `module_progclient.ini` добавлен в `platformio.ini:extra_configs`.
+Сборки выполнять последовательно (общие `modules_registry.cpp`/`version.h`).
+
+`/project.html` отдаётся статически; маршрут `/project` не регистрируется, иначе
+AsyncWebServer (prefix-match) перехватил бы `/project/info`, `/project/save` и
+`/project/chips`.
