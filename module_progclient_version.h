@@ -1,0 +1,14 @@
+// Auto-generated version file for module: module_progclient
+// Generated: 2026-12-03 00:00
+// Environment: (generated on build)
+
+#ifndef MODULE_PROGCLIENT_VERSION_H
+#define MODULE_PROGCLIENT_VERSION_H
+
+#define MODULE_PROGCLIENT_VERSION 1
+#define MODULE_PROGCLIENT_VERSION_STR "1"
+#define MODULE_PROGCLIENT_COMMIT_DATE_STR "2026.12.03 18.00"
+#define MODULE_PROGCLIENT_COMMIT_DATE "2026-12-03 18:00"
+#define MODULE_PROGCLIENT_GENERATED_TIME "2026-12-03 18:00"
+
+#endif // MODULE_PROGCLIENT_VERSION_H

@@ -1,0 +1,73 @@
+# module_progclient — автосинхронизация прошивок целевого МК
+
+> **Опциональный модуль.** Только ESP32. Подключается через `src_filter`;
+> define-флаг `MODULE_PROGCLIENT` генерируется в `src/modules_defines.h`.
+
+Клиент хостинга `otasyncer-server`: получает `/prog-manifest.json` для пары
+`chip/project`, скачивает `.hex/.bin`, проверяет MD5 и по настройке прошивает
+подключённый второй МК через `Class_ProgBase`-субмодуль (ISP/SWD/RPICO).
+
+- **Папка:** `src/module_progclient/`
+- **Класс/объект:** `Class_ModuleProgClient`, `progClient`
+- **Registry:** `object=progClient`, `define=MODULE_PROGCLIENT`, `namespace=progclient`,
+  `web=1`, `loop=1`, `res=1`
+- **Env:** `esp32-isp-progclient`, `esp32-swd-progclient`, `esp32-rpico-progclient`
+- **Зависит от:** `module_program` (ровно один `PROGTYPE_*`), `core_web`, `core_sys`,
+  `core_json`, `core_state`, `core_wifi`
+
+## Архитектура
+
+`progClient` **не наследуется** от `Class_ProgBase`: хранит `Class_ProgBase* _prog` и
+работает только через публичный интерфейс (`getProgConfig`, `registerDownloadedFile`,
+`startFlashByFilename`, `isFlashBusy`, `isProgRunning`). Субмодули реализуют
+`flashByPath()`; запуск из веб-обработчика и из клиента идёт через
+`startFlashByFilename()`.
+
+Длительные HTTP/FS-операции выполняются в `core_loop_net` (вне `systemLock`), поэтому
+`python/module_registry_gen.py` специально переносит `progClient.loop()` туда.
+
+## Конфиг `/config_progclient.json`
+
+`enabled`, `serverAddress`, `serverPort`, `checkIntervalSec`, `checkOnBoot`, `autoFlash`,
+`autoFlashRetry`, `autoFlashRetryMax`, `keepVersions`, `lastInstalledVersion`,
+`lastInstalledFile`, `lastDownloadedVersion`, `lastDownloadedFile`, `pendingFlashFile`,
+`retryCount`, `stateChip`, `stateProject`, `managedFiles[]`.
+
+Пара `chip/project` берётся из `/config_prog.json` (`Class_ProgBase`). При смене пары
+состояние синхронизации сбрасывается.
+
+`lastInstalledVersion` фиксируется **только** после `prog_status=ok` для скачанного
+файла; `lastDownloadedVersion` позволяет не качать тот же файл повторно до прошивки.
+Скачанные клиентом файлы ведутся в `managedFiles`; после успешной прошивки остаются
+`keepVersions` самых свежих (1..10).
+
+## Веб-интерфейс
+
+| Метод | URL | Назначение |
+|---|---|---|
+| GET | `/project` | расширенная страница проекта (также статически `/project.html`) |
+| GET | `/progclient/info` | CVT: настройки и статус |
+| POST | `/progclient/save` | применить и сохранить конфиг |
+| GET | `/progclient/status` | JSON: state, ошибка, версии, `downloadPercent` |
+| POST/GET | `/progclient/check` | запросить проверку |
+| GET | `/progclient/ver` | версия модуля |
+
+Страница `web/project.html` содержит выбор проекта/чипа (`/project/info`,
+`/project/save`, `/project/chips`, `/project/chipinfo`) и секцию Firmware Hosting /
+Auto-Sync с прогресс-баром скачивания. `web/_menu.html` добавляет пункт
+`Project config`; без модуля страницы и пункта нет.
+
+## Ресурсы шины (namespace `progclient`)
+
+Состояния и dual-функции: `enabled`, `server_address`, `server_port`, `check_interval`,
+`check_on_boot`, `auto_flash`, `auto_flash_retry`, `auto_flash_retry_max`,
+`keep_versions`; read-only: `last_installed_version`, `pending_flash_file`, `state`,
+`last_error`. Функции `progclient.save` и `progclient.check`. Запись через шину меняет
+только RAM; сохранение — веб-Save или `progclient.save`.
+
+## Сборка
+
+`module_progclient.ini` определяет три env; каждый включает `module_program/module_prog`
+и ровно один субмодуль. `module_progclient.ini` добавлен в
+`platformio.ini:extra_configs`. Сборки выполнять последовательно (общие
+`modules_registry.cpp`/`version.h`).

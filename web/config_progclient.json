@@ -1,0 +1,20 @@
+{
+  "enabled": false,
+  "serverAddress": "",
+  "serverPort": 8080,
+  "checkIntervalSec": 60,
+  "checkOnBoot": true,
+  "autoFlash": false,
+  "autoFlashRetry": true,
+  "autoFlashRetryMax": 0,
+  "keepVersions": 1,
+  "lastInstalledVersion": "",
+  "lastInstalledFile": "",
+  "lastDownloadedVersion": "",
+  "lastDownloadedFile": "",
+  "pendingFlashFile": "",
+  "retryCount": 0,
+  "stateChip": "",
+  "stateProject": "",
+  "managedFiles": []
+}

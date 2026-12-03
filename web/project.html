@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Programmer project configuration</title>
+    <meta http-equiv="Content-type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <markup>./page_head.html</markup>
+    <h2 class="title" style="background: #7D8EE2">Programmer project configuration</h2>
+
+    <div class="content" style="text-align: center;">
+        <table class="global_table_style" style="width: auto; margin: 0 auto;">
+            <tr><th colspan="2">Project Configuration</th></tr>
+            <tr><td class="label">Project name:</td>    <td><input type="text" id="progproj" value=""></td></tr>
+            <tr><td class="label">Chip:</td>            <td><select id="progchip" style="width:200px;"></select></td></tr>
+            <tr><td colspan="2" style="text-align: center; padding: 8px;"> <input type="button" value="Save" onclick="saveProject()" class="button-prog"></td></tr>
+        </table>
+    </div>
+
+    <div id="chipinfo" style="display:none; margin-top: 10px; text-align: center;">
+        <table class="global_table_style" style="width: auto; margin: 0 auto;">
+            <tr><th colspan="2">Chip Information</th></tr>
+            <tbody id="chipinfo_body"></tbody>
+        </table>
+    </div>
+
+    <h2 class="title" style="background: #7D8EE2; margin-top: 20px;">Firmware Hosting / Auto-Sync</h2>
+    <div class="content" style="text-align: center;">
+        <table class="global_table_style" style="width: auto; margin: 0 auto;">
+            <tr><th colspan="2">Firmware Hosting Client</th></tr>
+            <tr><td class="label">Enabled:</td> <td><input type="checkbox" id="enabled"></td></tr>
+            <tr><td class="label">Server address:</td> <td><input type="text" id="serverAddress" style="width:260px;"></td></tr>
+            <tr><td class="label">Server port:</td> <td><input type="number" id="serverPort" min="1" max="65535" style="width:100px;"></td></tr>
+            <tr><td class="label">Check interval, s (0 = off):</td> <td><input type="number" id="checkIntervalSec" min="0" style="width:100px;"></td></tr>
+            <tr><td class="label">Check on WiFi connect:</td> <td><input type="checkbox" id="checkOnBoot"></td></tr>
+            <tr><td class="label">Auto flash after download:</td> <td><input type="checkbox" id="autoFlash"></td></tr>
+            <tr><td class="label">Retry auto flash:</td> <td><input type="checkbox" id="autoFlashRetry"></td></tr>
+            <tr><td class="label">Max retries (0 = unlimited):</td> <td><input type="number" id="autoFlashRetryMax" min="0" max="254" style="width:100px;"></td></tr>
+            <tr><td class="label">Keep downloaded versions:</td> <td><input type="number" id="keepVersions" min="1" max="10" style="width:100px;"></td></tr>
+            <tr><td colspan="2" style="text-align:center; padding:8px;">
+                <input type="button" value="Save client settings" onclick="saveClient()" class="button-prog">
+                <input type="button" value="Check now" onclick="checkNow()" class="button-prog">
+            </td></tr>
+        </table>
+    </div>
+
+    <div class="content" style="text-align: center; margin-top: 10px;">
+        <div class="label">State: <span id="clientState">-</span></div>
+        <div class="label">Installed version: <span id="lastInstalledVersion">-</span></div>
+        <div class="label">Pending file: <span id="pendingFlashFile">-</span></div>
+        <div class="label">Download: <span id="downloadPercent">0</span>%</div>
+        <div class="progress-container" style="max-width:420px; margin:6px auto; background:#ddd; height:14px; border-radius:7px; overflow:hidden;">
+            <div id="downloadBar" style="background:#5566cc; height:14px; width:0%;"></div>
+        </div>
+        <div id="clientError" class="label" style="color:#b00020; min-height:18px;"></div>
+        <div id="clientMessage" class="label" style="min-height:18px;"></div>
+    </div>
+
+    <div class="footer">
+        Module version: <span id="progclientversion"> </span> &nbsp;|&nbsp;
+        Build: <span id="progclientgentime"> </span>
+    </div>
+
+    <markup>./page_bottom.html</markup>
+    <script src="GetJson.js" defer></script>
+    <script src="GetMarkup.js" defer></script>
+    <script>
+        const CHIP_FIELD_LABELS = {
+            "name": "Name", "signature": "Signature", "family": "Family",
+            "flash": "Flash size", "page": "Page size", "sector": "Erase sector",
+            "flash_start": "Flash start", "word_size": "Word size", "csw_value": "CSW value"
+        };
+
+        function loadChips(selectedChip) {
+            return fetch('/project/chips')
+                .then(response => response.json())
+                .then(chips => {
+                    const sel = document.getElementById('progchip');
+                    sel.innerHTML = '';
+                    const emptyOpt = document.createElement('option');
+                    emptyOpt.value = '';
+                    emptyOpt.textContent = '-- Select chip --';
+                    sel.appendChild(emptyOpt);
+                    for (const chipName of chips) {
+                        const opt = document.createElement('option');
+                        opt.value = chipName;
+                        opt.textContent = chipName;
+                        sel.appendChild(opt);
+                    }
+                    if (selectedChip && selectedChip.length > 0) sel.value = selectedChip;
+                });
+        }
+
+        function escapeHtml(text) {
+            if (!text) return "";
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function showChipInfo() {
+            const sel = document.getElementById('progchip');
+            if (!sel || !sel.value) {
+                document.getElementById('chipinfo').style.display = 'none';
+                return;
+            }
+            fetch('/project/chipinfo?name=' + encodeURIComponent(sel.value))
+                .then(response => response.json())
+                .then(data => {
+                    const tbody = document.getElementById('chipinfo_body');
+                    tbody.innerHTML = '';
+                    for (const [key, value] of Object.entries(data)) {
+                        const tr = document.createElement('tr');
+                        tr.innerHTML = '<td class="label">' + (CHIP_FIELD_LABELS[key] || key) +
+                                       ':</td><td>' + escapeHtml(String(value)) + '</td>';
+                        tbody.appendChild(tr);
+                    }
+                    document.getElementById('chipinfo').style.display = 'block';
+                })
+                .catch(() => { document.getElementById('chipinfo').style.display = 'none'; });
+        }
+
+        function saveProject() {
+            const progproj = document.getElementById('progproj').value;
+            const progchip = document.getElementById('progchip').value;
+            if (!progproj) { alert('Project name cannot be empty'); return; }
+            fetch('/project/save?progproj=' + encodeURIComponent(progproj) +
+                  '&progchip=' + encodeURIComponent(progchip))
+                .then(r => r.text().then(t => ({ok: r.ok, text: t})))
+                .then(res => {
+                    if (res.ok && res.text === 'OK') alert('Configuration saved successfully');
+                    else alert('Error: ' + res.text);
+                })
+                .catch(err => alert('Network error during save: ' + err));
+        }
+
+        function boolValue(id) {
+            return document.getElementById(id).checked ? 'true' : 'false';
+        }
+
+        function saveClient() {
+            const body = new URLSearchParams();
+            body.set('enabled', boolValue('enabled'));
+            body.set('serverAddress', document.getElementById('serverAddress').value);
+            body.set('serverPort', document.getElementById('serverPort').value || '8080');
+            body.set('checkIntervalSec', document.getElementById('checkIntervalSec').value || '0');
+            body.set('checkOnBoot', boolValue('checkOnBoot'));
+            body.set('autoFlash', boolValue('autoFlash'));
+            body.set('autoFlashRetry', boolValue('autoFlashRetry'));
+            body.set('autoFlashRetryMax', document.getElementById('autoFlashRetryMax').value || '0');
+            body.set('keepVersions', document.getElementById('keepVersions').value || '1');
+            fetch('/progclient/save', {method: 'POST', body: body})
+                .then(r => r.json().then(j => ({ok: r.ok, json: j})))
+                .then(res => {
+                    document.getElementById('clientMessage').textContent =
+                        res.ok && res.json.success ? 'Client settings saved' : ('Error: ' + (res.json.error || 'save failed'));
+                })
+                .catch(err => { document.getElementById('clientMessage').textContent = 'Error: ' + err; });
+        }
+
+        function checkNow() {
+            fetch('/progclient/check', {method: 'POST'})
+                .then(() => {
+                    document.getElementById('clientMessage').textContent = 'Check requested';
+                    setTimeout(updateClientStatus, 500);
+                })
+                .catch(err => { document.getElementById('clientMessage').textContent = 'Error: ' + err; });
+        }
+
+        function updateClientStatus() {
+            fetch('/progclient/status', {cache: 'no-store'})
+                .then(r => r.json())
+                .then(s => {
+                    document.getElementById('clientState').textContent = s.state || '-';
+                    document.getElementById('lastInstalledVersion').textContent = s.lastInstalledVersion || '-';
+                    document.getElementById('pendingFlashFile').textContent = s.pendingFlashFile || '-';
+                    const pct = Number(s.downloadPercent || 0);
+                    document.getElementById('downloadPercent').textContent = pct;
+                    document.getElementById('downloadBar').style.width = pct + '%';
+                    document.getElementById('clientError').textContent = s.lastError || '';
+                })
+                .catch(() => {});
+        }
+
+        window.onload = function() {
+            setTimeout(() => {
+                ApplyCVT("/system/version")
+                    .then(() => loadChips(''))
+                    .then(() => ApplyCVT("/project/info"))
+                    .then(() => ApplyCVT("/progclient/info"))
+                    .then(() => ApplyCVT("/progclient/ver"))
+                    .then(() => showChipInfo())
+                    .then(() => updateClientStatus());
+                setInterval(updateClientStatus, 1000);
+            }, 300);
+        };
+
+        document.addEventListener('change', function(e) {
+            if (e.target && e.target.id === 'progchip') showChipInfo();
+        });
+    </script>
+</body>
+</html>

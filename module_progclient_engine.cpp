@@ -1,0 +1,580 @@
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <LittleFS.h>
+#include <WiFi.h>
+#include <esp_rom_md5.h>
+#include <esp_task_wdt.h>
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include "core_json/core_json.h"
+#include "module_progclient/module_progclient.h"
+#include "common/common.h"
+
+// ============================================================
+// Разбор версий (числовая точечная схема)
+// ============================================================
+static std::vector<int> progclientParseVersion(const String& value) {
+    std::vector<int> parts;
+    String current = "";
+    for (size_t i = 0; i <= value.length(); i++) {
+        char c = (i < value.length()) ? value[i] : '.';
+        if (c == '.') {
+            if (current.length() == 0) { parts.clear(); return parts; }
+            parts.push_back(current.toInt());
+            current = "";
+        } else if (c >= '0' && c <= '9') {
+            current += c;
+        } else {
+            parts.clear();
+            return parts;
+        }
+    }
+    return parts;
+}
+
+static int progclientCompareVersion(const String& a, const String& b) {
+    std::vector<int> va = progclientParseVersion(a);
+    std::vector<int> vb = progclientParseVersion(b);
+    if (va.empty() || vb.empty()) { return 0; }
+    size_t n = va.size() > vb.size() ? va.size() : vb.size();
+    for (size_t i = 0; i < n; i++) {
+        int x = (i < va.size()) ? va[i] : 0;
+        int y = (i < vb.size()) ? vb[i] : 0;
+        if (x < y) { return -1; }
+        if (x > y) { return 1; }
+    }
+    return 0;
+}
+
+const char* Class_ModuleProgClient::stateName() const {
+    switch (_state) {
+        case PROGCLIENT_CHECKING:   return "checking";
+        case PROGCLIENT_DOWNLOADING:return "downloading";
+        case PROGCLIENT_FLASHING:   return "flashing";
+        case PROGCLIENT_ERROR:      return "error";
+        case PROGCLIENT_IDLE:
+        default:                    return "idle";
+    }
+}
+
+void Class_ModuleProgClient::setState(ProgClientState state, const String& error) {
+    _state = state;
+    if (error.length() > 0) {
+        _lastError = error;
+    }
+    if (state != PROGCLIENT_ERROR && error.length() == 0) {
+        // При переходе в рабочее состояние старую ошибку не тащим.
+        _lastError = "";
+    }
+    publishState();
+    DEBUGPROGCLIENT("state=%s error=%s\r\n", stateName(), _lastError.c_str());
+}
+
+// ============================================================
+// Пара (chip, project) из программатора
+// ============================================================
+void Class_ModuleProgClient::updatePairState() {
+    if (!_prog) { return; }
+    CfgFile_ProgBase_t cfg = _prog->getProgConfig();
+    String chip = cfg.chip_name;
+    String project = cfg.project_name;
+    if (chip.length() == 0 || project.length() == 0) {
+        return;
+    }
+    bool changed = (chip != _config.stateChip) || (project != _config.stateProject);
+    if (!changed) { return; }
+
+    bool hadState = (_config.stateChip.length() > 0 || _config.stateProject.length() > 0 ||
+                     _config.lastInstalledVersion.length() > 0 ||
+                     _config.lastDownloadedVersion.length() > 0);
+    _config.stateChip = chip;
+    _config.stateProject = project;
+    if (hadState) {
+        _config.lastInstalledVersion = "";
+        _config.lastInstalledFile = "";
+        _config.lastDownloadedVersion = "";
+        _config.lastDownloadedFile = "";
+        _config.pendingFlashFile = "";
+        _config.retryCount = 0;
+        _managedFiles.clear();
+    }
+    saveConfig();
+    publishState();
+    DEBUGPROGCLIENT("pair changed: %s/%s\r\n", chip.c_str(), project.c_str());
+}
+
+// ============================================================
+// Планирование и главный цикл
+// ============================================================
+void Class_ModuleProgClient::scheduleNextCheck() {
+    _lastCheckMs = millis();
+    if (_config.checkIntervalSec > 0) {
+        _nextCheckMs = millis() + _config.checkIntervalSec * 1000UL;
+    } else {
+        _nextCheckMs = 0;
+    }
+}
+
+void Class_ModuleProgClient::onWiFiConnect() {
+    if (_config.enabled && _config.checkOnBoot) {
+        _checkRequested = true;
+        _nextCheckMs = millis();
+    }
+}
+
+void Class_ModuleProgClient::loop() {
+    if (!_fs) { return; }
+    updatePairState();
+
+    if (_config.pendingFlashFile.length() > 0) {
+        servicePendingFlash();
+    }
+
+    if (!_config.enabled) { return; }
+    if (!_prog) {
+        if (_state != PROGCLIENT_ERROR) {
+            setState(PROGCLIENT_ERROR, "programmer module is not available");
+        }
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) { return; }
+
+    if (_prog->isProgRunning() || _prog->isFlashBusy()) {
+        if (_state != PROGCLIENT_FLASHING) { setState(PROGCLIENT_FLASHING); }
+        return;
+    }
+
+    bool due = (_config.checkIntervalSec > 0 && (int32_t)(millis() - _nextCheckMs) >= 0);
+    if (!_checkRequested && !due) { return; }
+
+    // В ручном режиме не затираем ещё не прошитый файл новой версией.
+    if (_config.pendingFlashFile.length() > 0 && !_config.autoFlash) { return; }
+
+    _checkRequested = false;
+    performCheck();
+}
+
+// ============================================================
+// Манифест
+// ============================================================
+bool Class_ModuleProgClient::performCheck() {
+    setState(PROGCLIENT_CHECKING);
+    _downloadPercent = 0;
+    _downloadBytes = 0;
+    _downloadSize = 0;
+
+    if (WiFi.status() != WL_CONNECTED) {
+        setState(PROGCLIENT_ERROR, "WiFi not connected");
+        scheduleNextCheck();
+        return false;
+    }
+    if (_config.serverAddress.length() == 0) {
+        setState(PROGCLIENT_ERROR, "server address is empty");
+        scheduleNextCheck();
+        return false;
+    }
+
+    updatePairState();
+    if (_config.stateChip.length() == 0 || _config.stateProject.length() == 0) {
+        setState(PROGCLIENT_ERROR, "chip/project not configured");
+        scheduleNextCheck();
+        return false;
+    }
+
+    String url = "http://" + _config.serverAddress + ":" + String(_config.serverPort) +
+                 PROGCLIENT_MANIFEST_PATH +
+                 "?chip=" + _config.stateChip +
+                 "&project=" + _config.stateProject +
+                 "&ver=" + _config.lastInstalledVersion +
+                 "&mac=" + WiFi.macAddress();
+    DEBUGPROGCLIENT("manifest: %s\r\n", url.c_str());
+
+    WiFiClient client;
+    HTTPClient http;
+    http.setTimeout(10000);
+    if (!http.begin(client, url)) {
+        setState(PROGCLIENT_ERROR, "http.begin failed");
+        scheduleNextCheck();
+        return false;
+    }
+    int code = http.GET();
+    if (code != 200) {
+        http.end();
+        setState(PROGCLIENT_ERROR, "manifest HTTP " + String(code));
+        scheduleNextCheck();
+        return false;
+    }
+    String payload = http.getString();
+    http.end();
+    if (payload.length() == 0 || payload.length() > PROGCLIENT_MANIFEST_MAX) {
+        setState(PROGCLIENT_ERROR, "manifest size invalid");
+        scheduleNextCheck();
+        return false;
+    }
+
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, payload);
+    if (err) {
+        setState(PROGCLIENT_ERROR, "manifest JSON error");
+        scheduleNextCheck();
+        return false;
+    }
+
+    bool hasFile = doc["has_file"] | false;
+    if (!hasFile) {
+        setState(PROGCLIENT_IDLE);
+        scheduleNextCheck();
+        DEBUGPROGCLIENT("no file for %s/%s\r\n", _config.stateChip.c_str(), _config.stateProject.c_str());
+        return false;
+    }
+
+    String filename = doc["filename"].as<String>();
+    String version = doc["version"].as<String>();
+    String md5 = doc["md5"].as<String>();
+    String relUrl = doc["url"].as<String>();
+    uint32_t size = doc["size"] | 0;
+    if (size == 0) { size = doc["size"].as<uint32_t>(); }
+
+    if (filename.length() == 0 || filename.length() > MAX_FILENAME_LEN ||
+        filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0 ||
+        filename.indexOf("..") >= 0 || md5.length() != 32 || version.length() == 0) {
+        setState(PROGCLIENT_ERROR, "manifest fields invalid");
+        scheduleNextCheck();
+        return false;
+    }
+    String lower = filename;
+    lower.toLowerCase();
+    if (!lower.endsWith(".hex") && !lower.endsWith(".bin")) {
+        setState(PROGCLIENT_ERROR, "unsupported file extension");
+        scheduleNextCheck();
+        return false;
+    }
+    if (size == 0) {
+        setState(PROGCLIENT_ERROR, "file size is zero");
+        scheduleNextCheck();
+        return false;
+    }
+    if (relUrl.length() == 0) {
+        relUrl = "/firmware/" + filename;
+    }
+
+    // Тот же файл уже скачан: повторно не качаем.
+    if (filename == _config.lastDownloadedFile &&
+        version == _config.lastDownloadedVersion &&
+        _fs->exists("/" + filename)) {
+        _config.pendingFlashFile = filename;
+        saveConfig();
+        if (_config.autoFlash) {
+            _nextFlashAttemptMs = millis();
+            setState(PROGCLIENT_FLASHING);
+        } else {
+            setState(PROGCLIENT_IDLE);
+        }
+        scheduleNextCheck();
+        return true;
+    }
+
+    setState(PROGCLIENT_DOWNLOADING);
+    if (!downloadTarget(filename, size, md5)) {
+        scheduleNextCheck();
+        return false;
+    }
+
+    _config.lastDownloadedVersion = version;
+    _config.lastDownloadedFile = filename;
+    _config.pendingFlashFile = filename;
+    _config.retryCount = 0;
+    if (std::find(_managedFiles.begin(), _managedFiles.end(), filename) == _managedFiles.end()) {
+        _managedFiles.push_back(filename);
+        while (_managedFiles.size() > PROGCLIENT_MAX_MANAGED) {
+            _managedFiles.erase(_managedFiles.begin());
+        }
+    }
+    saveConfig();
+
+    if (_config.autoFlash) {
+        _nextFlashAttemptMs = millis();
+        setState(PROGCLIENT_FLASHING);
+    } else {
+        setState(PROGCLIENT_IDLE);
+    }
+    scheduleNextCheck();
+    return true;
+}
+
+// ============================================================
+// Скачивание и MD5
+// ============================================================
+bool Class_ModuleProgClient::downloadTarget(const String& filename, uint32_t size, const String& expectedMd5) {
+    if (!_fs || !_prog) { return false; }
+
+    size_t total = _fs->totalBytes();
+    size_t used = _fs->usedBytes();
+    size_t freeBytes = (total > used) ? (total - used) : 0;
+    if (freeBytes < (size_t)size + 4096) {
+        setState(PROGCLIENT_ERROR, "not enough free space");
+        return false;
+    }
+
+    String fullUrl = "http://" + _config.serverAddress + ":" + String(_config.serverPort) +
+                     "/firmware/" + filename;
+    DEBUGPROGCLIENT("download: %s (%u bytes)\r\n", fullUrl.c_str(), size);
+
+    WiFiClient client;
+    HTTPClient http;
+    http.setTimeout(30000);
+    if (!http.begin(client, fullUrl)) {
+        setState(PROGCLIENT_ERROR, "download http.begin failed");
+        return false;
+    }
+    int code = http.GET();
+    if (code != 200) {
+        http.end();
+        setState(PROGCLIENT_ERROR, "download HTTP " + String(code));
+        return false;
+    }
+    int contentLength = http.getSize();
+    if (contentLength > 0 && (uint32_t)contentLength != size) {
+        http.end();
+        setState(PROGCLIENT_ERROR, "download size mismatch");
+        return false;
+    }
+
+    if (_fs->exists(PROGCLIENT_DOWNLOAD_TMP)) {
+        _fs->remove(PROGCLIENT_DOWNLOAD_TMP);
+    }
+    File out = _fs->open(PROGCLIENT_DOWNLOAD_TMP, "w");
+    if (!out) {
+        http.end();
+        setState(PROGCLIENT_ERROR, "cannot open temp file");
+        return false;
+    }
+
+    md5_context_t md5Ctx;
+    esp_rom_md5_init(&md5Ctx);
+    WiFiClient* stream = http.getStreamPtr();
+    uint8_t buf[PROGCLIENT_CHUNK_SIZE];
+    _downloadSize = size;
+    _downloadBytes = 0;
+    _downloadPercent = 0;
+    bool ok = true;
+
+    while (_downloadBytes < size) {
+        uint32_t remaining = size - _downloadBytes;
+        size_t want = remaining < PROGCLIENT_CHUNK_SIZE ? remaining : PROGCLIENT_CHUNK_SIZE;
+        int got = stream->readBytes(buf, want);
+        if (got <= 0) {
+            ok = false;
+            break;
+        }
+        if (out.write(buf, got) != (size_t)got) {
+            ok = false;
+            break;
+        }
+        esp_rom_md5_update(&md5Ctx, buf, got);
+        _downloadBytes += got;
+        _downloadPercent = (uint8_t)((_downloadBytes * 100UL) / size);
+        esp_task_wdt_reset();
+    }
+    out.close();
+    http.end();
+
+    if (!ok || _downloadBytes != size) {
+        _fs->remove(PROGCLIENT_DOWNLOAD_TMP);
+        setState(PROGCLIENT_ERROR, "download interrupted");
+        return false;
+    }
+
+    uint8_t hash[16];
+    esp_rom_md5_final(hash, &md5Ctx);
+    char hex[33];
+    for (int i = 0; i < 16; i++) {
+        sprintf(hex + i * 2, "%02x", hash[i]);
+    }
+    hex[32] = '\0';
+    String actualMd5 = String(hex);
+    if (!actualMd5.equalsIgnoreCase(expectedMd5)) {
+        _fs->remove(PROGCLIENT_DOWNLOAD_TMP);
+        setState(PROGCLIENT_ERROR, "MD5 mismatch");
+        return false;
+    }
+
+    String dest = "/" + filename;
+    if (_fs->exists(dest)) {
+        _fs->remove(dest);
+    }
+    if (!_fs->rename(PROGCLIENT_DOWNLOAD_TMP, dest)) {
+        _fs->remove(PROGCLIENT_DOWNLOAD_TMP);
+        setState(PROGCLIENT_ERROR, "cannot rename downloaded file");
+        return false;
+    }
+
+    progerr_t rc = _prog->registerDownloadedFile(filename, expectedMd5);
+    if (rc != ERROR_OK) {
+        setState(PROGCLIENT_ERROR, "cannot register file in filelist");
+        return false;
+    }
+    _downloadPercent = 100;
+    DEBUGPROGCLIENT("downloaded: %s md5=%s\r\n", filename.c_str(), actualMd5.c_str());
+    return true;
+}
+
+// ============================================================
+// Прошивка и фиксация версии
+// ============================================================
+bool Class_ModuleProgClient::readProgStatusOk(const String& filename) {
+    if (!_fs) { return false; }
+    JsonDocument doc;
+    if (!core_json.jsonFileLoadDoc(PROG_FILELIST_JSON, doc)) { return false; }
+    JsonArray arr = doc.as<JsonArray>();
+    String normalized = filename;
+    if (normalized.startsWith("/")) { normalized = normalized.substring(1); }
+    for (JsonObject entry : arr) {
+        String name = entry["filename"].as<String>();
+        if (name == normalized) {
+            String status = entry["prog_status"].as<String>();
+            return status == "ok";
+        }
+    }
+    return false;
+}
+
+String Class_ModuleProgClient::versionFromFilename(const String& filename) const {
+    String prefix = _config.stateChip + "-" + _config.stateProject + "-";
+    String name = filename;
+    if (name.startsWith("/")) { name = name.substring(1); }
+    if (!name.startsWith(prefix)) { return ""; }
+    String rest = name.substring(prefix.length());
+    int dot = rest.lastIndexOf('.');
+    if (dot > 0) { rest = rest.substring(0, dot); }
+    return rest;
+}
+
+bool Class_ModuleProgClient::filenameBelongsToPair(const String& filename) const {
+    String prefix = _config.stateChip + "-" + _config.stateProject + "-";
+    String name = filename;
+    if (name.startsWith("/")) { name = name.substring(1); }
+    return name.startsWith(prefix);
+}
+
+void Class_ModuleProgClient::markInstalled(const String& filename) {
+    _config.lastInstalledVersion = _config.lastDownloadedVersion;
+    if (_config.lastInstalledVersion.length() == 0) {
+        _config.lastInstalledVersion = versionFromFilename(filename);
+    }
+    _config.lastInstalledFile = filename;
+    _config.pendingFlashFile = "";
+    _config.retryCount = 0;
+    _flashStarted = false;
+    _downloadPercent = 0;
+    saveConfig();
+    cleanupManagedFiles(_config.keepVersions);
+    saveConfig();
+    setState(PROGCLIENT_IDLE);
+    DEBUGPROGCLIENT("installed: %s version=%s\r\n",
+                    filename.c_str(), _config.lastInstalledVersion.c_str());
+}
+
+void Class_ModuleProgClient::servicePendingFlash() {
+    if (!_prog || _config.pendingFlashFile.length() == 0) { return; }
+    uint32_t now = millis();
+    if ((int32_t)(now - _nextStatusPollMs) < 0) { return; }
+    _nextStatusPollMs = now + 1000UL;
+
+    // Успех определяется по prog_status=ok — и для авто-, и для ручной прошивки.
+    if (readProgStatusOk(_config.pendingFlashFile)) {
+        markInstalled(_config.pendingFlashFile);
+        return;
+    }
+
+    if (_prog->isProgRunning() || _prog->isFlashBusy()) {
+        if (_state != PROGCLIENT_FLASHING) { setState(PROGCLIENT_FLASHING); }
+        return;
+    }
+
+    if (_flashStarted) {
+        // Прошивка завершилась без ok — это ошибка.
+        _flashStarted = false;
+        _config.retryCount++;
+        saveConfig();
+    }
+
+    if (!_config.enabled) {
+        setState(PROGCLIENT_IDLE);
+        return;
+    }
+    if (!_config.autoFlash) {
+        setState(PROGCLIENT_IDLE);
+        return;
+    }
+    if (!_config.autoFlashRetry && _config.retryCount > 0) {
+        setState(PROGCLIENT_ERROR, "auto-flash retry disabled");
+        return;
+    }
+    if (_config.autoFlashRetryMax > 0 && _config.retryCount >= _config.autoFlashRetryMax) {
+        setState(PROGCLIENT_ERROR, "auto-flash retry limit reached");
+        return;
+    }
+    if ((int32_t)(now - _nextFlashAttemptMs) < 0) { return; }
+
+    progerr_t rc = _prog->startFlashByFilename(_config.pendingFlashFile);
+    if (rc == ERROR_OK) {
+        _flashStarted = true;
+        setState(PROGCLIENT_FLASHING);
+        return;
+    }
+
+    _config.retryCount++;
+    uint32_t retryMs = _config.checkIntervalSec > 0
+                       ? _config.checkIntervalSec * 1000UL
+                       : PROGCLIENT_MIN_FLASH_RETRY_MS;
+    if (retryMs < PROGCLIENT_MIN_FLASH_RETRY_MS) { retryMs = PROGCLIENT_MIN_FLASH_RETRY_MS; }
+    _nextFlashAttemptMs = now + retryMs;
+    saveConfig();
+    String flashError = _prog->getFlashError();
+    setState(PROGCLIENT_ERROR, flashError.length() > 0 ? flashError : String("flash start failed"));
+}
+
+void Class_ModuleProgClient::cleanupManagedFiles(uint8_t keep) {
+    if (keep < 1) { keep = 1; }
+    std::vector<String> kept;
+    std::vector<std::pair<String, String>> candidates; // filename, version
+    for (size_t i = 0; i < _managedFiles.size(); i++) {
+        String name = _managedFiles[i];
+        String normalized = name.startsWith("/") ? name.substring(1) : name;
+        if (!_fs->exists("/" + normalized)) {
+            continue;
+        }
+        if (!filenameBelongsToPair(normalized)) {
+            continue;
+        }
+        candidates.push_back({normalized, versionFromFilename(normalized)});
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const std::pair<String, String>& a, const std::pair<String, String>& b) {
+                  int cmp = progclientCompareVersion(a.second, b.second);
+                  if (cmp != 0) { return cmp > 0; }
+                  return a.first > b.first;
+              });
+
+    for (size_t i = 0; i < candidates.size(); i++) {
+        if (i < keep) {
+            kept.push_back(candidates[i].first);
+            continue;
+        }
+        String path = "/" + candidates[i].first;
+        DEBUGPROGCLIENT("cleanup: remove %s\r\n", path.c_str());
+        _fs->remove(path);
+        _prog->filelist_RemoveEntry(candidates[i].first);
+    }
+    _managedFiles = kept;
+}
+
+// ============================================================
+// Сохранение служебного состояния после изменений
+// ============================================================
+// saveConfig() определён в module_progclient.cpp.
