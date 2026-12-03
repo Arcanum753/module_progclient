@@ -458,7 +458,12 @@ String Class_ModuleProgClient::versionFromFilename(const String& filename) const
     String prefix = _config.stateChip + "-" + _config.stateProject + "-";
     String name = filename;
     if (name.startsWith("/")) { name = name.substring(1); }
-    if (!name.startsWith(prefix)) { return ""; }
+    // Сервер формирует имя из написания пары в карточке; регистр может отличаться.
+    String lowerName = name;
+    String lowerPrefix = prefix;
+    lowerName.toLowerCase();
+    lowerPrefix.toLowerCase();
+    if (!lowerName.startsWith(lowerPrefix)) { return ""; }
     String rest = name.substring(prefix.length());
     int dot = rest.lastIndexOf('.');
     if (dot > 0) { rest = rest.substring(0, dot); }
@@ -469,7 +474,11 @@ bool Class_ModuleProgClient::filenameBelongsToPair(const String& filename) const
     String prefix = _config.stateChip + "-" + _config.stateProject + "-";
     String name = filename;
     if (name.startsWith("/")) { name = name.substring(1); }
-    return name.startsWith(prefix);
+    String lowerName = name;
+    String lowerPrefix = prefix;
+    lowerName.toLowerCase();
+    lowerPrefix.toLowerCase();
+    return lowerName.startsWith(lowerPrefix);
 }
 
 void Class_ModuleProgClient::markInstalled(const String& filename) {
