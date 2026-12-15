@@ -74,6 +74,13 @@ void Class_ModuleProgClient::setState(ProgClientState state, const String& error
     DEBUGPROGCLIENT("state=%s error=%s\r\n", stateName(), _lastError.c_str());
 }
 
+// Ошибка выставляется один раз: servicePendingFlash() вызывается каждый тик,
+// и повторная установка того же состояния забивала serial/шину.
+void Class_ModuleProgClient::setErrorOnce(const String& error) {
+    if (_state == PROGCLIENT_ERROR && _lastError == error) { return; }
+    setState(PROGCLIENT_ERROR, error);
+}
+
 // ============================================================
 // Пара (chip, project) из программатора
 // ============================================================
@@ -482,11 +489,14 @@ bool Class_ModuleProgClient::filenameBelongsToPair(const String& filename) const
 }
 
 void Class_ModuleProgClient::markInstalled(const String& filename) {
+    // Копируем имя локально: filename может ссылаться на _config.pendingFlashFile,
+    // который ниже очищается до отправки отчёта (иначе уходит пустой filename).
+    String name = filename;
     _config.lastInstalledVersion = _config.lastDownloadedVersion;
     if (_config.lastInstalledVersion.length() == 0) {
-        _config.lastInstalledVersion = versionFromFilename(filename);
+        _config.lastInstalledVersion = versionFromFilename(name);
     }
-    _config.lastInstalledFile = filename;
+    _config.lastInstalledFile = name;
     _config.pendingFlashFile = "";
     _config.retryCount = 0;
     _flashStarted = false;
@@ -495,10 +505,10 @@ void Class_ModuleProgClient::markInstalled(const String& filename) {
     saveConfig();
     cleanupManagedFiles(_config.keepVersions);
     saveConfig();
-    reportEvent("flashed", filename, _config.lastInstalledVersion, true);
+    reportEvent("flashed", name, _config.lastInstalledVersion, true);
     setState(PROGCLIENT_IDLE);
     DEBUGPROGCLIENT("installed: %s version=%s\r\n",
-                    filename.c_str(), _config.lastInstalledVersion.c_str());
+                    name.c_str(), _config.lastInstalledVersion.c_str());
 }
 
 void Class_ModuleProgClient::reportEvent(const String& event, const String& filename,
@@ -561,21 +571,29 @@ void Class_ModuleProgClient::servicePendingFlash() {
         return;
     }
 
-    // Ошибку прошивки (авто или ручной) отправляем один раз на состояние.
+    // Ошибку прошивки (авто или ручную) отправляем один раз на файл: текст ошибки
+    // может содержать меняющиеся детали (IDCODE), а prog_date/prog_time меняются
+    // каждую попытку — из-за этого раньше лог карточки забивался повторами.
     if (hasStatus && status == "error") {
-        String key = _config.pendingFlashFile + "|" + status + "|" + progDate + "|" +
-                     progTime + "|" + error;
+        String key = _config.pendingFlashFile + "|error";
         if (key != _lastFlashReportKey) {
             _lastFlashReportKey = key;
             reportEvent("flashed", _config.pendingFlashFile,
                         versionFromFilename(_config.pendingFlashFile), false, error);
         }
+        setErrorOnce(error.length() > 0 ? error : String("flash failed"));
     }
 
     if (_flashStarted) {
-        // Прошивка завершилась без ok — это ошибка.
+        // Прошивка завершилась без ok — это ошибка. Следующую попытку откладываем,
+        // иначе цель долбится в цикле, а каждое падение шлёт новый отчёт.
         _flashStarted = false;
         _config.retryCount++;
+        uint32_t retryMs = _config.checkIntervalSec > 0
+                           ? _config.checkIntervalSec * 1000UL
+                           : PROGCLIENT_MIN_FLASH_RETRY_MS;
+        if (retryMs < PROGCLIENT_MIN_FLASH_RETRY_MS) { retryMs = PROGCLIENT_MIN_FLASH_RETRY_MS; }
+        _nextFlashAttemptMs = now + retryMs;
         saveConfig();
     }
 
@@ -588,11 +606,11 @@ void Class_ModuleProgClient::servicePendingFlash() {
         return;
     }
     if (!_config.autoFlashRetry && _config.retryCount > 0) {
-        setState(PROGCLIENT_ERROR, "auto-flash retry disabled");
+        setErrorOnce("auto-flash retry disabled");
         return;
     }
     if (_config.autoFlashRetryMax > 0 && _config.retryCount >= _config.autoFlashRetryMax) {
-        setState(PROGCLIENT_ERROR, "auto-flash retry limit reached");
+        setErrorOnce("auto-flash retry limit reached");
         return;
     }
     if ((int32_t)(now - _nextFlashAttemptMs) < 0) { return; }
@@ -613,13 +631,13 @@ void Class_ModuleProgClient::servicePendingFlash() {
     saveConfig();
     String flashError = _prog->getFlashError();
     String message = flashError.length() > 0 ? flashError : String("flash start failed");
-    String key = _config.pendingFlashFile + "|start|" + message;
+    String key = _config.pendingFlashFile + "|error";
     if (key != _lastFlashReportKey) {
         _lastFlashReportKey = key;
         reportEvent("flashed", _config.pendingFlashFile,
                     versionFromFilename(_config.pendingFlashFile), false, message);
     }
-    setState(PROGCLIENT_ERROR, message);
+    setErrorOnce(message);
 }
 
 void Class_ModuleProgClient::cleanupManagedFiles(uint8_t keep) {

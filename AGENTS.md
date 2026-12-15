@@ -98,21 +98,31 @@ Firmware Hosting / Auto-Sync с прогресс-баром скачивания
 AsyncWebServer (prefix-match) перехватил бы `/project/info`, `/project/save` и
 `/project/chips`.
 
-## Известные дефекты (HIL 2026-12-15)
+## Исправленные дефекты (HIL 2026-12-15, вторая сессия)
 
-- **Успешный `flashed`-отчёт не доходит на сервер:** `markInstalled(const String& filename)`
-  получает ссылку на `_config.pendingFlashFile`, который обнуляется до
-  `reportEvent("flashed", filename, ...)`; уходит пустой `filename`, сервер отвечает 400.
-  `downloaded` и ошибочный `flashed` уходят нормально. Исправить: копировать имя локально
-  (или отправлять отчёт до очистки `pendingFlashFile`/`cleanupManagedFiles`).
-- **Retry-спам при ошибке прошивки:** при `autoFlashRetry=true`, `autoFlashRetryMax=0`
-  ключ дедупликации включает `prog_date`/`prog_time`, меняющиеся каждую попытку, поэтому
-  `flashed ok=false` отправляется на каждую попытку (~каждые 2–3 с) и забивает лог карточки
-  (лимит 200). При `autoFlashRetry=false` после ошибки `servicePendingFlash()` каждый тик
-  выставляет `state=error "auto-flash retry disabled"` и спамит в serial/шину. Исправить:
-  дедупликация без времени, ограничение частоты/попыток, однократная установка ошибки.
-- **HEX + Task watchdog (F103):** см. `module_program/AGENTS.md` — HEX-поток не сбрасывает
-  WDT; для F103 предпочтителен `.bin`.
+- **Успешный `flashed`-отчёт не доходил на сервер** — исправлено. `markInstalled()` теперь
+  копирует имя в локальную `String name` до очистки `_config.pendingFlashFile` и использует
+  `name` для `lastInstalledFile`, `reportEvent("flashed", ...)` и отладки. HIL: RP2040
+  `RP2040-PicoTest-6.bin` — сервер получает `flashed ok=true` с корректным `filename`
+  (`POST /api/target-firmwares/report` → 200).
+- **Retry-спам при ошибке прошивки** — исправлено:
+  - ключ дедупликации отчётов не содержит `prog_date`/`prog_time` и текста ошибки:
+    `<pendingFlashFile>|error` (ветка `prog_status=error` и ветка «flash start failed»);
+  - добавлен `setErrorOnce()` — повторная установка того же `state=error`/текста не пишет
+    в шину/serial;
+  - между попытками прошивки после ошибки выдерживается пауза
+    `max(checkIntervalSec, PROGCLIENT_MIN_FLASH_RETRY_MS)` (`_nextFlashAttemptMs`), чтобы
+    цель не долбилась в цикле каждые 2–3 с.
+  HIL (F103, chip mismatch `STM32F411`/`RtTest2` при `autoFlashRetryMax=0`): за 25 с ровно
+  один `flashed ok=false`; при `autoFlashRetry=false` новых отчётов нет,
+  `lastError="auto-flash retry disabled"` (без повторов).
+- **Повторное скачивание уже прошитого файла не прошивало его** — исправлено в
+  `module_program` (`filelist_AddEntry()` сбрасывает `prog_status`/`prog_date`/`prog_time`/
+  `prog_error*`/`prog_speed` при повторной регистрации файла). HIL (RP2040): после смены
+  пары chip/project v6 скачан заново и прошит реально — `prog_date` 21:54:07 → 22:14:56,
+  `prog_time=6205` мс, `prog_speed=2.32` КБ/с, `prog_status=ok`.
+- **HEX + Task watchdog (F103):** не исправлялся, см. `module_program/AGENTS.md` —
+  HEX-поток не сбрасывает WDT; для F103 предпочтителен `.bin`.
 
 HIL 2026-12-15: полный цикл (манифест → download → MD5 → flash → локальные статусы/FS)
 пройден на ATmega328P, STM32F103C8, RP2040 и STM32F411; на RP2040 проверены periodic-check

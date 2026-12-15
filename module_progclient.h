@@ -42,6 +42,7 @@ private:
     bool loadConfig();
     bool saveConfig();
     void setState(ProgClientState state, const String& error = "");
+    void setErrorOnce(const String& error);
     const char* stateName() const;
 
     void updatePairState();
