@@ -141,6 +141,15 @@ HIL 2026-12-15 (вечер, F103 после починки SWD): смена па
 `downloading` → `flashing` → `idle` за 100.7 с; `downloaded` и `flashed ok=true` дошли,
 `prog_date` обновился (`prog_time=39623` мс), `lastInstalledVersion=lastDownloadedVersion=3`.
 
+HIL 2026-12-15 (вечер, ATmega328P, ESP32 `0.010.20261215_2339.0143`, DHCP
+`192.168.88.113`): `/prog/flash` `Atmega328P-TestOlolo-5.bin` — 100%, 3.5 с,
+`prog_status=ok`; периодический autoFlash (без ручного check, `checkIntervalSec=60`)
+дважды подряд: check через 52/43 с, download → flash → `idle` за 58.5/49.3 с,
+`downloaded` и `flashed ok=true` с `filename=Atmega328P-TestOlolo-5.bin` дошли
+(`report flashed ... HTTP 200`), `lastInstalledVersion=5`, `prog_time=3597/3562` мс.
+Один промежуточный цикл дал транзиентную `Chip offline - unable to read signature`
+(повторный запуск прошёл; retry-политика `autoFlashRetryMax=1` отработала как ожидается).
+
 HIL 2026-12-15: полный цикл (манифест → download → MD5 → flash → локальные статусы/FS)
 пройден на ATmega328P, STM32F103C8, RP2040 и STM32F411; на RP2040 проверены periodic-check
 (20 с), auto_ingest и `keepVersions=1`; на ATmega328P — `checkOnBoot`, `keepVersions=2→1`,
