@@ -148,7 +148,17 @@ HIL 2026-12-15 (вечер, ATmega328P, ESP32 `0.010.20261215_2339.0143`, DHCP
 `downloaded` и `flashed ok=true` с `filename=Atmega328P-TestOlolo-5.bin` дошли
 (`report flashed ... HTTP 200`), `lastInstalledVersion=5`, `prog_time=3597/3562` мс.
 Один промежуточный цикл дал транзиентную `Chip offline - unable to read signature`
-(повторный запуск прошёл; retry-политика `autoFlashRetryMax=1` отработала как ожидается).
+(повторный запуск прошёл; retry-политика `autoFlashRetryMax=1` отработала как ожидается);
+дефект не локализован и отложен на следующую сессию (наблюдение/план — Desktop-файл).
+HEX на ATmega328P (2026-12-15, продолжение): `Atmega328P-TestOlolo-4.hex` загружен в FS
+через `POST /fs/upload` и прошит ручным `/prog/flash` — 100%, 4.3 с, `prog_status=ok`,
+`prog_time=4059` мс; бинарный эквивалент совпадает с v5 `.bin` по MD5; стенд возвращён
+на `Atmega328P-TestOlolo-5.bin` (`prog_status=ok`, 3516 мс, `is_last_success=true`).
+HEX на STM32F411 (2026-12-15, продолжение): `STM32F411-F411Test-1.hex` (56 459 Б)
+загружен в FS через `POST /fs/upload` и прошит ручным `/prog/flash` — 100%, 35.9 с,
+0.57 КБ/с, `prog_status=ok`, `prog_time=35891` мс, `post-reset DHCSR=0x03010000`;
+бинарный эквивалент совпадает с v2 `.bin` по MD5 (`e479736b...`, 20 040 Б), стенд
+в `state=idle`, `lastInstalledVersion=2`.
 
 HIL 2026-12-15: полный цикл (манифест → download → MD5 → flash → локальные статусы/FS)
 пройден на ATmega328P, STM32F103C8, RP2040 и STM32F411; на RP2040 проверены periodic-check
