@@ -121,8 +121,25 @@ AsyncWebServer (prefix-match) перехватил бы `/project/info`, `/proje
   `prog_error*`/`prog_speed` при повторной регистрации файла). HIL (RP2040): после смены
   пары chip/project v6 скачан заново и прошит реально — `prog_date` 21:54:07 → 22:14:56,
   `prog_time=6205` мс, `prog_speed=2.32` КБ/с, `prog_status=ok`.
-- **HEX + Task watchdog (F103):** не исправлялся, см. `module_program/AGENTS.md` —
-  HEX-поток не сбрасывает WDT; для F103 предпочтителен `.bin`.
+- **HEX + Task watchdog (F103):** исправлено в `module_program` (`submodule_swd`):
+  HEX-ветка `flashStep()` переведена на кооперативный постраничный парсер
+  (`stm32_hex_flush_chunk()`), main loop/HTTP не блокируются, `esp_task_wdt_reset()`
+  на страницу. HIL F103 `STM32F103C8-F103Test-1.hex` (104 392 Б / 37 084 Б бинарь):
+  100%, 40 с, 0.93 КБ/с, `prog_status=ok`, HTTP-прогресс отвечает.
+
+HIL 2026-12-15 (вечер, F103 после починки SWD): смена пары `STM32F103C8/F103Test` →
+`F103Tmp` → возврат, затем `/progclient/check` — файл `STM32F103C8-F103Test-3.bin`
+скачан заново (событие `downloaded`), прошит за 39.8 с (`prog_status=ok`,
+`prog_time=39777`), на сервер дошёл `flashed ok=true` с корректным `filename`
+(дефект 1), `prog_date` обновился (повторное скачивание/перепрошивка), `state=idle`,
+`lastInstalledVersion=3`. Промежуточная проверка скрипта «пары»: после возврата пары
+старый `state=error` (`manifest HTTP -1`) сам не сбрасывается до очередного
+`checkIntervalSec`/`/progclient/check` — для немедленной проверки вызывать
+`/progclient/check`.
+Проверка периодического цикла **без** ручного `/progclient/check` (F103, `checkIntervalSec=60`):
+после смены пары и возврата очередная проверка сработала через 58 с, далее
+`downloading` → `flashing` → `idle` за 100.7 с; `downloaded` и `flashed ok=true` дошли,
+`prog_date` обновился (`prog_time=39623` мс), `lastInstalledVersion=lastDownloadedVersion=3`.
 
 HIL 2026-12-15: полный цикл (манифест → download → MD5 → flash → локальные статусы/FS)
 пройден на ATmega328P, STM32F103C8, RP2040 и STM32F411; на RP2040 проверены periodic-check
