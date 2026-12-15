@@ -11,10 +11,10 @@
 - **Класс/объект:** `Class_ModuleProgClient`, `progClient`
 - **Registry:** `object=progClient`, `define=MODULE_PROGCLIENT`, `namespace=progclient`,
   `web=1`, `loop=1`, `res=1`
-- **Env:** `esp32-isp-progclient`, `esp32-swd-progclient`, `esp32-rpico-progclient`,
-  `esp32-uart2tcp-isp-progclient` (ISP + UART-мост)
+- **Env:** `esp32-isp-progclient`, `esp32-swd-progclient`, `esp32-rpico-progclient`
+  (каждый включает `module_prog` + субмодуль + `module_uart2tcp` + `module_udp` + `module_otaclient`)
 - **Зависит от:** `module_program` (ровно один `PROGTYPE_*`), `core_web`, `core_sys`,
-  `core_json`, `core_state`, `core_wifi`
+  `core_json`, `core_state`, `core_wifi`, `module_uart2tcp`, `module_udp`, `module_otaclient` (в составе env)
 
 ## Архитектура
 
@@ -87,11 +87,34 @@ Firmware Hosting / Auto-Sync с прогресс-баром скачивания
 
 ## Сборка
 
-`module_progclient.ini` определяет четыре env; каждый включает `module_program/module_prog`
-и ровно один субмодуль; `esp32-uart2tcp-isp-progclient` дополнительно включает
-`module_uart2tcp`. `module_progclient.ini` добавлен в `platformio.ini:extra_configs`.
-Сборки выполнять последовательно (общие `modules_registry.cpp`/`version.h`).
+`module_progclient.ini` определяет три env: `esp32-isp-progclient`, `esp32-swd-progclient`,
+`esp32-rpico-progclient`; каждый включает `module_program/module_prog`, ровно один
+субмодуль (`submodule_isp`/`submodule_swd`/`submodule_rpico`), а также `module_uart2tcp`,
+`module_udp`, `module_otaclient`. `module_progclient.ini` добавлен в
+`platformio.ini:extra_configs`. Сборки выполнять последовательно (общие
+`modules_registry.cpp`/`version.h`).
 
 `/project.html` отдаётся статически; маршрут `/project` не регистрируется, иначе
 AsyncWebServer (prefix-match) перехватил бы `/project/info`, `/project/save` и
 `/project/chips`.
+
+## Известные дефекты (HIL 2026-12-15)
+
+- **Успешный `flashed`-отчёт не доходит на сервер:** `markInstalled(const String& filename)`
+  получает ссылку на `_config.pendingFlashFile`, который обнуляется до
+  `reportEvent("flashed", filename, ...)`; уходит пустой `filename`, сервер отвечает 400.
+  `downloaded` и ошибочный `flashed` уходят нормально. Исправить: копировать имя локально
+  (или отправлять отчёт до очистки `pendingFlashFile`/`cleanupManagedFiles`).
+- **Retry-спам при ошибке прошивки:** при `autoFlashRetry=true`, `autoFlashRetryMax=0`
+  ключ дедупликации включает `prog_date`/`prog_time`, меняющиеся каждую попытку, поэтому
+  `flashed ok=false` отправляется на каждую попытку (~каждые 2–3 с) и забивает лог карточки
+  (лимит 200). При `autoFlashRetry=false` после ошибки `servicePendingFlash()` каждый тик
+  выставляет `state=error "auto-flash retry disabled"` и спамит в serial/шину. Исправить:
+  дедупликация без времени, ограничение частоты/попыток, однократная установка ошибки.
+- **HEX + Task watchdog (F103):** см. `module_program/AGENTS.md` — HEX-поток не сбрасывает
+  WDT; для F103 предпочтителен `.bin`.
+
+HIL 2026-12-15: полный цикл (манифест → download → MD5 → flash → локальные статусы/FS)
+пройден на ATmega328P, STM32F103C8, RP2040 и STM32F411; на RP2040 проверены periodic-check
+(20 с), auto_ingest и `keepVersions=1`; на ATmega328P — `checkOnBoot`, `keepVersions=2→1`,
+`auto_ingest` hex/bin. Детали и будущие исправления — Desktop `avr-fota - что осталось.md`.
