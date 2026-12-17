@@ -73,8 +73,8 @@ Payload: `event`, `mac`, `deviceName`, `deviceSerial`, `chip`, `project`, `versi
 Страница `web/project.html` («Programmer client») содержит выбор чипа и проекта
 (`/project/info`, `/project/save`, `/project/chips`, `/project/chipinfo`) и секцию
 Firmware Hosting / Auto-Sync с прогресс-баром скачивания. Поля проекта: чип первой
-строкой, имя проекта — второй; имя ограничено 10 символами `A-Za-z0-9` (спецсимволы
-удаляются). `web/_menu.html` добавляет пункт `Programmer client configuration`;
+строкой, имя проекта — второй; имя ограничено 10 символами `A-Za-z0-9_-` (пробелы и
+спецсимволы удаляются). `web/_menu.html` добавляет пункт `Programmer client configuration`;
 без модуля страницы и пункта нет.
 
 ## Ресурсы шины (namespace `progclient`)

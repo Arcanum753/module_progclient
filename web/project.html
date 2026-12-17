@@ -29,10 +29,10 @@
             <tr><td class="label">Project name:</td>
                 <td>
                     <input type="text" id="progproj" value="" maxlength="10"
-                           pattern="[A-Za-z0-9]{1,10}"
-                           title="1-10 characters: A-Z, a-z, 0-9"
+                           pattern="[A-Za-z0-9_-]{1,10}"
+                           title="1-10 characters: A-Z, a-z, 0-9, _ -"
                            oninput="onProjectNameInput()" class="pc-input">
-                    <div class="pc-hint">1-10 chars: A-Z, a-z, 0-9; special symbols are removed.</div>
+                    <div class="pc-hint">1-10 chars: A-Z, a-z, 0-9, _ -; spaces and special symbols are removed.</div>
                 </td></tr>
             <tr><td colspan="2" class="actions">
                 <input type="button" value="Save" onclick="saveProject()" class="button-prog">
@@ -155,7 +155,7 @@
         }
 
         function sanitizeProjectName(value) {
-            return String(value || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
+            return String(value || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 10);
         }
 
         function onProjectNameInput() {
@@ -189,13 +189,8 @@
 
         function saveProject() {
             const input = document.getElementById('progproj');
-            const raw = input.value;
-            const progproj = sanitizeProjectName(raw);
-            if (progproj !== raw) {
-                input.value = progproj;
-                alert('Project name: use 1-10 characters A-Z, a-z, 0-9 only.');
-                return;
-            }
+            const progproj = sanitizeProjectName(input.value);
+            input.value = progproj;
             if (!progproj) { alert('Project name cannot be empty'); return; }
             const progchip = document.getElementById('progchip').value;
             fetch('/project/save?progproj=' + encodeURIComponent(progproj) +
