@@ -580,8 +580,8 @@ void Class_ModuleProgClient::servicePendingFlash() {
             _lastFlashReportKey = key;
             reportEvent("flashed", _config.pendingFlashFile,
                         versionFromFilename(_config.pendingFlashFile), false, error);
+            setErrorOnce(error.length() > 0 ? error : String("flash failed"));
         }
-        setErrorOnce(error.length() > 0 ? error : String("flash failed"));
     }
 
     if (_flashStarted) {

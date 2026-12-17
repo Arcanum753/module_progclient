@@ -109,7 +109,9 @@ AsyncWebServer (prefix-match) перехватил бы `/project/info`, `/proje
   - ключ дедупликации отчётов не содержит `prog_date`/`prog_time` и текста ошибки:
     `<pendingFlashFile>|error` (ветка `prog_status=error` и ветка «flash start failed»);
   - добавлен `setErrorOnce()` — повторная установка того же `state=error`/текста не пишет
-    в шину/serial;
+    в шину/serial; для `prog_status=error` он вызывается только при новой ошибке
+    (`key != _lastFlashReportKey`), иначе на каждом тике poll статуса текст ошибки
+    перезаписывался и `state=error` спамился в лог (наблюдение 2026-12-17);
   - между попытками прошивки после ошибки выдерживается пауза
     `max(checkIntervalSec, PROGCLIENT_MIN_FLASH_RETRY_MS)` (`_nextFlashAttemptMs`), чтобы
     цель не долбилась в цикле каждые 2–3 с.
@@ -164,3 +166,10 @@ HIL 2026-12-15: полный цикл (манифест → download → MD5 →
 пройден на ATmega328P, STM32F103C8, RP2040 и STM32F411; на RP2040 проверены periodic-check
 (20 с), auto_ingest и `keepVersions=1`; на ATmega328P — `checkOnBoot`, `keepVersions=2→1`,
 `auto_ingest` hex/bin. Детали и будущие исправления — Desktop `avr-fota - что осталось.md`.
+
+HIL 2026-12-17 (STM32F411, `192.168.88.114`, env `esp32-swd-progclient`): deadlock при
+прошивке через `progclient` при открытой странице (опрос `/progclient/status`) — причина в
+`module_program` (`flashStep` под `systemLock` переполнял очередь AsyncTCP), исправлено там
+(см. `../module_program/AGENTS.md`, HIL 2026-12-17). После фикса два autoFlash-цикла подряд
+(v8/v9, `.bin` 20 372 Б): `downloaded` → `flashing` → `idle`, `prog_status=ok`, ~36.5 с,
+`flashed ok=true`, `installed`, без `task_wdt`.
