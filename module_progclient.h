@@ -55,7 +55,9 @@ private:
     void markInstalled(const String& filename);
     void cleanupManagedFiles(uint8_t keep);
     void reportEvent(const String& event, const String& filename,
-                     const String& version, bool ok, const String& error = "");
+                     const String& version, bool ok, const String& error = "",
+                     const String& dedupKey = "");
+    void serviceReports();
 
     String versionFromFilename(const String& filename) const;
     bool filenameBelongsToPair(const String& filename) const;
@@ -102,6 +104,19 @@ private:
     uint32_t _nextFlashAttemptMs = 0;
     uint32_t _nextStatusPollMs = 0;
     uint32_t _lastCheckMs = 0;
+    uint32_t _nextBusyRetryMs = 0;
+    uint32_t _nextReportRetryMs = 0;
+
+    struct PendingReport {
+        String event;
+        String filename;
+        String version;
+        String error;
+        String dedupKey;
+        bool   ok = true;
+    };
+    PendingReport _reports[PROGCLIENT_MAX_PENDING_REPORTS];
+    uint8_t _reportCount = 0;
 };
 
 extern Class_ModuleProgClient progClient;

@@ -201,6 +201,10 @@ void Class_ModuleProgClient::handleStatus(AsyncWebServerRequest* request) {
 }
 
 void Class_ModuleProgClient::handleCheck(AsyncWebServerRequest* request) {
+    if (core_state.isBusy()) {
+        request->send(409, "text/plain", core_state.busyErrorText());
+        return;
+    }
     requestCheck();
     request->send(200, "application/json", "{\"success\":true}");
 }
@@ -228,6 +232,7 @@ void Class_ModuleProgClient::defaultConfig() {
     _config.stateChip = "";
     _config.stateProject = "";
     _managedFiles.clear();
+    _reportCount = 0;
 }
 
 bool Class_ModuleProgClient::loadConfig() {
@@ -450,6 +455,7 @@ int Class_ModuleProgClient::s_busSave(void* user, int argc, const BusValue* a, B
 
 int Class_ModuleProgClient::s_busCheck(void* user, int argc, const BusValue* a, BusValue&) {
     (void)argc; (void)a;
+    if (core_state.isBusy()) { return BUS_ERR_BUSY; }
     Class_ModuleProgClient* self = progclientSelf(user);
     self->requestCheck();
     return BUS_OK;

@@ -24,6 +24,12 @@
 #define PROGCLIENT_MANIFEST_MAX       4096
 #define PROGCLIENT_MIN_FLASH_RETRY_MS 5000
 
+// Глобальный флаг занятости: владелец, аренда и троттлинг повтора при занятости.
+#define PROGCLIENT_BUSY_OWNER       "progclient"
+#define PROGCLIENT_BUSY_LEASE_MS    90000UL
+#define PROGCLIENT_BUSY_RETRY_MS    1000UL
+#define PROGCLIENT_MAX_PENDING_REPORTS 4
+
 enum ProgClientState : uint8_t {
     PROGCLIENT_IDLE = 0,
     PROGCLIENT_CHECKING,

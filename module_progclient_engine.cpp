@@ -109,6 +109,7 @@ void Class_ModuleProgClient::updatePairState() {
         _config.retryCount = 0;
         _managedFiles.clear();
         _lastFlashReportKey = "";
+        _reportCount = 0;
     }
     saveConfig();
     publishState();
@@ -138,6 +139,10 @@ void Class_ModuleProgClient::loop() {
     if (!_fs) { return; }
     updatePairState();
 
+    // Отложенные отчёты отправляем под арендой progclient, не блокируя
+    // начало/завершение других операций (при чужой занятости ждём освобождения).
+    serviceReports();
+
     if (_config.pendingFlashFile.length() > 0) {
         servicePendingFlash();
     }
@@ -156,14 +161,24 @@ void Class_ModuleProgClient::loop() {
         return;
     }
 
-    bool due = (_config.checkIntervalSec > 0 && (int32_t)(millis() - _nextCheckMs) >= 0);
+    uint32_t now = millis();
+    bool due = (_config.checkIntervalSec > 0 && (int32_t)(now - _nextCheckMs) >= 0);
     if (!_checkRequested && !due) { return; }
 
     // В ручном режиме не затираем ещё не прошитый файл новой версией.
     if (_config.pendingFlashFile.length() > 0 && !_config.autoFlash) { return; }
 
+    if ((int32_t)(now - _nextBusyRetryMs) < 0) { return; }
+    if (!core_state.busyAcquire(PROGCLIENT_BUSY_OWNER, PROGCLIENT_BUSY_LEASE_MS)) {
+        // Заявка не теряется, период не сдвигается: повторим через ~1 с.
+        _nextBusyRetryMs = now + PROGCLIENT_BUSY_RETRY_MS;
+        DEBUGPROGCLIENT("check deferred: %s\r\n", core_state.busyErrorText().c_str());
+        return;
+    }
+
     _checkRequested = false;
     performCheck();
+    core_state.busyRelease(PROGCLIENT_BUSY_OWNER);
 }
 
 // ============================================================
@@ -201,6 +216,7 @@ bool Class_ModuleProgClient::performCheck() {
                  "&mac=" + WiFi.macAddress();
     DEBUGPROGCLIENT("manifest: %s\r\n", url.c_str());
 
+    core_state.busyRenew(PROGCLIENT_BUSY_OWNER);
     WiFiClient client;
     HTTPClient http;
     http.setTimeout(10000);
@@ -218,6 +234,7 @@ bool Class_ModuleProgClient::performCheck() {
     }
     String payload = http.getString();
     http.end();
+    core_state.busyRenew(PROGCLIENT_BUSY_OWNER);
     if (payload.length() == 0 || payload.length() > PROGCLIENT_MANIFEST_MAX) {
         setState(PROGCLIENT_ERROR, "manifest size invalid");
         scheduleNextCheck();
@@ -320,6 +337,7 @@ bool Class_ModuleProgClient::performCheck() {
 // ============================================================
 bool Class_ModuleProgClient::downloadTarget(const String& filename, uint32_t size, const String& expectedMd5) {
     if (!_fs || !_prog) { return false; }
+    core_state.busyRenew(PROGCLIENT_BUSY_OWNER);
 
     size_t total = _fs->totalBytes();
     size_t used = _fs->usedBytes();
@@ -373,6 +391,10 @@ bool Class_ModuleProgClient::downloadTarget(const String& filename, uint32_t siz
     bool ok = true;
 
     while (_downloadBytes < size) {
+        if (!core_state.busyRenew(PROGCLIENT_BUSY_OWNER)) {
+            ok = false;
+            break;
+        }
         uint32_t remaining = size - _downloadBytes;
         size_t want = remaining < PROGCLIENT_CHUNK_SIZE ? remaining : PROGCLIENT_CHUNK_SIZE;
         int got = stream->readBytes(buf, want);
@@ -513,22 +535,64 @@ void Class_ModuleProgClient::markInstalled(const String& filename) {
 
 void Class_ModuleProgClient::reportEvent(const String& event, const String& filename,
                                          const String& version, bool ok,
-                                         const String& error) {
+                                         const String& error, const String& dedupKey) {
     if (_config.serverAddress.length() == 0) { return; }
-    if (WiFi.status() != WL_CONNECTED) { return; }
     if (_config.stateChip.length() == 0 || _config.stateProject.length() == 0) { return; }
+    if (dedupKey.length() > 0) {
+        if (dedupKey == _lastFlashReportKey) { return; }
+        for (uint8_t i = 0; i < _reportCount; i++) {
+            if (_reports[i].dedupKey == dedupKey) { return; }
+        }
+    }
 
+    // Одно событие не должно блокировать цикл: складываем в мини-очередь,
+    // отправка идёт в serviceReports() под арендой progclient.
+    if (_reportCount >= PROGCLIENT_MAX_PENDING_REPORTS) {
+        for (uint8_t i = 1; i < _reportCount; i++) {
+            _reports[i - 1] = _reports[i];
+        }
+        _reportCount--;
+    }
+    PendingReport& r = _reports[_reportCount++];
+    r.event = event;
+    r.filename = filename;
+    r.version = version;
+    r.error = error;
+    r.ok = ok;
+    r.dedupKey = dedupKey;
+    _nextReportRetryMs = millis();
+}
+
+void Class_ModuleProgClient::serviceReports() {
+    if (_reportCount == 0) { return; }
+    if (_config.serverAddress.length() == 0 ||
+        _config.stateChip.length() == 0 || _config.stateProject.length() == 0) {
+        _reportCount = 0;
+        return;
+    }
+    uint32_t now = millis();
+    if ((int32_t)(now - _nextReportRetryMs) < 0) { return; }
+    if (WiFi.status() != WL_CONNECTED) {
+        _nextReportRetryMs = now + PROGCLIENT_BUSY_RETRY_MS;
+        return;
+    }
+    if (!core_state.busyAcquire(PROGCLIENT_BUSY_OWNER, PROGCLIENT_BUSY_LEASE_MS)) {
+        _nextReportRetryMs = now + PROGCLIENT_BUSY_RETRY_MS;
+        return;
+    }
+
+    PendingReport& r = _reports[0];
     JsonDocument doc;
-    doc["event"] = event;
+    doc["event"] = r.event;
     doc["mac"] = WiFi.macAddress();
     doc["deviceName"] = core_sys.getDeviceName();
     doc["deviceSerial"] = core_sys.getDeviceSerial();
     doc["chip"] = _config.stateChip;
     doc["project"] = _config.stateProject;
-    doc["version"] = version;
-    doc["filename"] = filename;
-    doc["ok"] = ok;
-    doc["error"] = error;
+    doc["version"] = r.version;
+    doc["filename"] = r.filename;
+    doc["ok"] = r.ok;
+    doc["error"] = r.error;
 
     String payload;
     serializeJson(doc, payload);
@@ -538,14 +602,32 @@ void Class_ModuleProgClient::reportEvent(const String& event, const String& file
     WiFiClient client;
     HTTPClient http;
     http.setTimeout(5000);
+    int code = 0;
+    bool sent = false;
     if (!http.begin(client, url)) {
         DEBUGPROGCLIENT("report begin failed: %s\r\n", url.c_str());
-        return;
+    } else {
+        http.addHeader("Content-Type", "application/json");
+        code = http.POST((uint8_t*)payload.c_str(), payload.length());
+        http.end();
+        sent = (code >= 200 && code < 300);
+        DEBUGPROGCLIENT("report %s %s -> HTTP %d\r\n", r.event.c_str(), r.filename.c_str(), code);
     }
-    http.addHeader("Content-Type", "application/json");
-    int code = http.POST((uint8_t*)payload.c_str(), payload.length());
-    http.end();
-    DEBUGPROGCLIENT("report %s %s -> HTTP %d\r\n", event.c_str(), filename.c_str(), code);
+
+    if (sent) {
+        if (r.dedupKey.length() > 0) {
+            _lastFlashReportKey = r.dedupKey;
+        }
+        for (uint8_t i = 1; i < _reportCount; i++) {
+            _reports[i - 1] = _reports[i];
+        }
+        _reportCount--;
+        _reports[_reportCount] = PendingReport();
+        _nextReportRetryMs = millis();
+    } else {
+        _nextReportRetryMs = millis() + PROGCLIENT_BUSY_RETRY_MS;
+    }
+    core_state.busyRelease(PROGCLIENT_BUSY_OWNER);
 }
 
 void Class_ModuleProgClient::servicePendingFlash() {
@@ -577,9 +659,8 @@ void Class_ModuleProgClient::servicePendingFlash() {
     if (hasStatus && status == "error") {
         String key = _config.pendingFlashFile + "|error";
         if (key != _lastFlashReportKey) {
-            _lastFlashReportKey = key;
             reportEvent("flashed", _config.pendingFlashFile,
-                        versionFromFilename(_config.pendingFlashFile), false, error);
+                        versionFromFilename(_config.pendingFlashFile), false, error, key);
             setErrorOnce(error.length() > 0 ? error : String("flash failed"));
         }
     }
@@ -615,10 +696,37 @@ void Class_ModuleProgClient::servicePendingFlash() {
     }
     if ((int32_t)(now - _nextFlashAttemptMs) < 0) { return; }
 
+    // Перед прошивкой аренда progclient передаётся владельцу prog без окна
+    // свободного busy; startFlashByFilename() затем подтверждает аренду prog.
+    bool hadLease = core_state.isBusyOwner(PROGCLIENT_BUSY_OWNER);
+    if (!hadLease) {
+        if (!core_state.busyAcquire(PROGCLIENT_BUSY_OWNER, PROGCLIENT_BUSY_LEASE_MS)) {
+            _nextFlashAttemptMs = now + PROGCLIENT_BUSY_RETRY_MS;
+            DEBUGPROGCLIENT("flash deferred: %s\r\n", core_state.busyErrorText().c_str());
+            return;
+        }
+    }
+    if (!core_state.busyTransfer(PROGCLIENT_BUSY_OWNER, PROG_BUSY_OWNER, PROG_BUSY_LEASE_MS)) {
+        core_state.busyRelease(PROGCLIENT_BUSY_OWNER);
+        _nextFlashAttemptMs = now + PROGCLIENT_BUSY_RETRY_MS;
+        return;
+    }
+
     progerr_t rc = _prog->startFlashByFilename(_config.pendingFlashFile);
     if (rc == ERROR_OK) {
         _flashStarted = true;
         setState(PROGCLIENT_FLASHING);
+        return;
+    }
+    if (core_state.isBusyOwner(PROG_BUSY_OWNER)) {
+        core_state.busyRelease(PROG_BUSY_OWNER);
+    }
+
+    String flashError = _prog->getFlashError();
+    if (rc == ERR_BUSY || flashError.startsWith("Busy")) {
+        // Чужая занятость — не ошибка прошивки: без retryCount и без отчёта.
+        _nextFlashAttemptMs = now + PROGCLIENT_BUSY_RETRY_MS;
+        DEBUGPROGCLIENT("flash deferred: %s\r\n", flashError.c_str());
         return;
     }
 
@@ -629,13 +737,11 @@ void Class_ModuleProgClient::servicePendingFlash() {
     if (retryMs < PROGCLIENT_MIN_FLASH_RETRY_MS) { retryMs = PROGCLIENT_MIN_FLASH_RETRY_MS; }
     _nextFlashAttemptMs = now + retryMs;
     saveConfig();
-    String flashError = _prog->getFlashError();
     String message = flashError.length() > 0 ? flashError : String("flash start failed");
     String key = _config.pendingFlashFile + "|error";
     if (key != _lastFlashReportKey) {
-        _lastFlashReportKey = key;
         reportEvent("flashed", _config.pendingFlashFile,
-                    versionFromFilename(_config.pendingFlashFile), false, message);
+                    versionFromFilename(_config.pendingFlashFile), false, message, key);
     }
     setErrorOnce(message);
 }

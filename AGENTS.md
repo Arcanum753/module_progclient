@@ -85,6 +85,18 @@ Firmware Hosting / Auto-Sync с прогресс-баром скачивания
 `last_error`. Функции `progclient.save` и `progclient.check`. Запись через шину меняет
 только RAM; сохранение — веб-Save или `progclient.save`.
 
+## Глобальный `busy`
+
+- Перед `performCheck()` клиент берёт аренду `progclient` (90 с); при чужой занятости
+  заявка (`_checkRequested`/`_nextCheckMs`) не теряется, повтор — раз в ~1 с.
+- `downloadTarget()` продлевает аренду; перед автопрошивкой выполняется
+  `busyTransfer("progclient", "prog", 60 с)`.
+- Отчёты хост-серверу идут через мини-очередь `_reports[]` + `serviceReports()`; ключ
+  `_lastFlashReportKey` фиксируется только после успешной отправки (2xx), чтобы не терять
+  отчёт при занятости/ошибке сети.
+- `/progclient/check` при занятости — `409 Busy: <owner>`; bus-функция `progclient.check`
+  возвращает `BUS_ERR_BUSY`.
+
 ## Сборка
 
 `module_progclient.ini` определяет три env: `esp32-isp-progclient`, `esp32-swd-progclient`,
