@@ -97,6 +97,17 @@ Firmware Hosting / Auto-Sync с прогресс-баром скачивания
 - `/progclient/check` при занятости — `409 Busy: <owner>`; bus-функция `progclient.check`
   возвращает `BUS_ERR_BUSY`.
 
+## Режим ядра (`core_state`)
+
+- `progclient` сам режим не берёт: `startFlashByFilename()` (`Class_ProgBase`) после
+  `busyTransfer("progclient","prog")` запрашивает `requestMode(CORE_MODE_PROG, 80, "prog")`;
+  при отказе освобождает busy и возвращает `ERR_BUSY` (ошибка с текстом `Mode busy: ...`).
+- Во время прошивки шаги (`flashStep` субмодуля) проверяют `busyRenew("prog")` и
+  `isModeOwner("prog")`; при потере режима/аренды — `abortFlash()` и завершение с ошибкой.
+- Освобождение mode+busy — `Class_ProgBase::_releaseProgBusy()` в `onFlashComplete()`
+  (успех/ошибка) и при ошибке старта; при отказе режима/занятости заявка не теряется и
+  `state` не залипает в `flashing`.
+
 ## Сборка
 
 `module_progclient.ini` определяет три env: `esp32-isp-progclient`, `esp32-swd-progclient`,
